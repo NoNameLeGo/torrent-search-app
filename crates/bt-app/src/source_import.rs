@@ -680,10 +680,11 @@ search:
     fn unsupported_filters_fail_with_the_name_so_the_user_can_fix_it() {
         let bad = FLAT_RULE.replace(
             r#""title": { "selector": "a" }"#,
-            r#""title": { "selector": "a", "filters": [{ "name": "dateparse" }] }"#,
+            r#""title": { "selector": "a", "filters": [{ "name": "type" }] }"#,
         );
         let err = import(&bad, Format::Rule).unwrap_err();
-        assert_eq!(err, "unsupported_filter:dateparse");
+        // `dateparse` 自 2026-12-03 起已实现，这里换一个**确实还没实现**的（`type`）
+        assert_eq!(err, "unsupported_filter:type");
     }
 
     #[test]

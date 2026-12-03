@@ -18,10 +18,18 @@
 //! 只做 `type == public` + `search` 段。**不做**：登录（`login`）、分类映射（`caps`）、
 //! 分页模板、filter 全集、`download` 的 `before`/`after`、站点自定义 `headers`。
 //!
-//! 支持的 filter 白名单（实测出现频次最高的几个）：
-//! `replace` / `re_replace` / `append` / `prepend` / `trim` / `split` / `regexp`。
-//! 其余 filter（`dateparse` / `timeparse` / `andmatch` / `sort` / `type` …）
-//! **原样跳过** —— 宁可留下脏文本，也不要因为一个不认识的 filter 丢掉整站。
+//! 支持的 filter 见 [`FIELD_FILTERS`]（字段级）与 [`ROW_FILTERS`]（`rows.filters` 行级）。
+//!
+//! 2026-12-03 补了真实定义里最高频的一批 —— 在这之前只有 7 个字符串处理 filter，
+//! 于是**目录站点的日期一直是原始文本**：
+//!
+//! - 日期：`dateparse` / `timeparse`（按 .NET 布局串解析）/ `reltime`（"3 hours ago"）
+//! - 文本：`andmatch` / `tolower` / `toupper` / `trimprefix` / `trimsuffix`
+//! - 编码：`urldecode` / `htmldecode` / `htmlencode`
+//! - 行级：`andmatch`（整行含全部关键词才留）/ `sort`（按某字段排）/ `limit`（截断）
+//!
+//! 白名单外的 filter **原样跳过** —— 宁可留下脏文本，也不要因为一个不认识的 filter 丢掉整站
+//! （只有**用户手写规则**会被白名单卡住；第三方目录定义放行并在状态栏报告）。
 //!
 //! ## `:has()` 的降级
 //!
@@ -40,6 +48,7 @@ use bt_core::dom::{attr, text_trim, Dom, ElementRef};
 use bt_core::http::HttpClient;
 use bt_core::normalize::{encode_uri_component, normalize, NumOrText, RawResult};
 use bt_core::TorrentResult;
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value as Yaml;
 
@@ -182,6 +191,10 @@ pub struct RawRows {
     /// ⚠️ 从 YAML 里读出来是**含 `:has()`** 的原始串，执行前要过 [`strip_has`]。
     #[serde(default)]
     pub selector: String,
+    /// 行级 filter（`andmatch` / `sort` / `limit`）。2026-12-03 补 ——
+    /// 之前这个字段被整个忽略：定义里写了 `sort` 其实没生效，而且从结果上看不出来。
+    #[serde(default)]
+    pub filters: Vec<RawFilter>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -407,7 +420,21 @@ pub fn parse_rows(def: &Definition, provider: &str, html: &str, base: &str) -> V
     let dom = Dom::parse(html);
     let rows = dom.select(&row_sel);
 
-    let mut out = Vec::new();
+    // 行级 filter（`rows.filters`）。`andmatch` 边解析边剪；`sort` 要留排序键，收完再排；
+    // `limit` 最后截断（顺序与定义里写的一致：sort 先于 limit）。
+    let row_match = row_andmatch(&rows_def.filters);
+    let sort_by = rows_def
+        .filters
+        .iter()
+        .find(|f| f.name == "sort")
+        .and_then(sort_args);
+    let limit = rows_def
+        .filters
+        .iter()
+        .find(|f| f.name == "limit")
+        .and_then(limit_arg);
+
+    let mut out: Vec<(TorrentResult, String)> = Vec::new();
     for row in rows {
         // `:has(...)` 的降级判定：行内必须能查到那些选择器
         if has_filters
@@ -415,6 +442,14 @@ pub fn parse_rows(def: &Definition, provider: &str, html: &str, base: &str) -> V
             .any(|inner| dom.find(row, inner).is_empty())
         {
             continue;
+        }
+
+        // 行级 `andmatch`：整行文本必须包含全部关键词，否则整行丢掉
+        if let Some(terms) = &row_match {
+            let hay = text_trim(row).to_lowercase();
+            if !terms.iter().all(|t| hay.contains(&t.to_lowercase())) {
+                continue;
+            }
         }
 
         let Some(title) =
@@ -426,7 +461,13 @@ pub fn parse_rows(def: &Definition, provider: &str, html: &str, base: &str) -> V
         let download = field_value(&dom, row, search.fields.get("download"));
         let (magnet, info_hash) = split_magnet(download.as_deref());
 
-        out.push(normalize(&RawResult {
+        // 排序键 = 定义里 `sort.by` 指向的那个字段的**原始值**（还没进 normalize）
+        let sort_key = match &sort_by {
+            Some((by, _)) => field_value(&dom, row, search.fields.get(by)).unwrap_or_default(),
+            None => String::new(),
+        };
+
+        let result = normalize(&RawResult {
             provider: provider.to_string(),
             name: Some(title),
             magnet,
@@ -439,10 +480,20 @@ pub fn parse_rows(def: &Definition, provider: &str, html: &str, base: &str) -> V
                 .map(|u| absolute(base, &u)),
             category: field_value(&dom, row, search.fields.get("category")),
             ..Default::default()
-        }));
+        });
+        out.push((result, sort_key));
     }
 
-    out
+    if let Some((_, order)) = &sort_by {
+        let desc = !order.eq_ignore_ascii_case("asc");
+        out.sort_by(|a, b| cmp_keys(&a.1, &b.1, desc));
+    }
+
+    let mut rows: Vec<TorrentResult> = out.into_iter().map(|(r, _)| r).collect();
+    if let Some(n) = limit {
+        rows.truncate(n);
+    }
+    rows
 }
 
 /// 取一个字段的值：选择器 → 属性或文本 → filters。
@@ -537,7 +588,54 @@ pub fn apply_filters(input: &str, filters: &[RawFilter]) -> String {
                 }
                 None => cur,
             },
-            // 其余（dateparse / timeparse / andmatch / sort / type …）原样放行
+            // —— 日期（2026-12-03）——
+            // 输出统一成 `YYYY-MM-DD HH:MM:SS`（UTC）：这是 `bt_core::normalize` 认的形状，
+            // 日期因此能一路走到 `TorrentResult::date`，UI 上不再是原始文本。
+            "dateparse" | "timeparse" => match parse_with_layouts(&cur, &list(&f.args)) {
+                Some(ts) => format_ts(ts),
+                // 解析不出来 = 没有日期（UI 显示 `—`）。**不能**把原文留在 date 字段里 ——
+                // 那正是这次要修的 bug（原文会让「按日期排序」看起来生效其实没有）。
+                None => String::new(),
+            },
+            "reltime" => {
+                match bt_core::normalize::parse_date(Some(&NumOrText::Text(cur.clone()))) {
+                    Some(ts) => format_ts(ts),
+                    None => String::new(),
+                }
+            }
+            // —— 文本 ——
+            "andmatch" => {
+                let terms = list(&f.args);
+                let hay = cur.to_lowercase();
+                let hit =
+                    !terms.is_empty() && terms.iter().all(|t| hay.contains(&t.to_lowercase()));
+                if hit {
+                    cur
+                } else {
+                    String::new()
+                }
+            }
+            "tolower" => cur.to_lowercase(),
+            "toupper" => cur.to_uppercase(),
+            "trimprefix" => match one(&f.args) {
+                Some(s) => match cur.strip_prefix(&s) {
+                    Some(rest) => rest.to_string(),
+                    None => cur,
+                },
+                None => cur,
+            },
+            "trimsuffix" => match one(&f.args) {
+                Some(s) => match cur.strip_suffix(&s) {
+                    Some(rest) => rest.to_string(),
+                    None => cur,
+                },
+                None => cur,
+            },
+            // —— 编码 ——
+            "urldecode" => urldecode(&cur),
+            "htmldecode" => html_decode(&cur),
+            "htmlencode" => html_encode(&cur),
+            // 其余（`type` / `datefilter` / `multiply` …）原样放行
             _ => cur,
         };
     }
@@ -576,6 +674,283 @@ fn yaml_text(v: &Yaml) -> String {
         Yaml::Bool(b) => b.to_string(),
         _ => String::new(),
     }
+}
+
+/// filters 的「多参数」形态：`["a","b"]` / `"a"` / `{s: x}`。`andmatch` / `dateparse` 用。
+fn list(args: &Option<Yaml>) -> Vec<String> {
+    match args.as_ref() {
+        Some(Yaml::Sequence(seq)) => seq.iter().map(yaml_text).collect(),
+        Some(Yaml::Mapping(m)) => m
+            .get(Yaml::String("s".into()))
+            .or_else(|| m.get(Yaml::String("expr".into())))
+            .map(|v| vec![yaml_text(v)])
+            .unwrap_or_default(),
+        Some(v) => vec![yaml_text(v)],
+        None => Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 行级 filter（`rows.filters`）
+// ---------------------------------------------------------------------------
+
+/// 行级 `andmatch` 的关键词表。`None` = 没这个 filter，或写了但没给词（那就不筛）。
+fn row_andmatch(filters: &[RawFilter]) -> Option<Vec<String>> {
+    let f = filters.iter().find(|f| f.name == "andmatch")?;
+    let terms = list(&f.args);
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms)
+    }
+}
+
+/// 行级 `sort` 的参数：`{by: date, order: desc}` 或 `["date", "desc"]`。默认 `desc`。
+fn sort_args(f: &RawFilter) -> Option<(String, String)> {
+    let default_order = || "desc".to_string();
+    match f.args.as_ref()? {
+        Yaml::Mapping(m) => {
+            let by = m
+                .get(Yaml::String("by".into()))
+                .or_else(|| m.get(Yaml::String("field".into())))
+                .map(yaml_text)?;
+            let order = m
+                .get(Yaml::String("order".into()))
+                .map(yaml_text)
+                .unwrap_or_else(default_order);
+            Some((by, order))
+        }
+        Yaml::Sequence(seq) => Some((
+            yaml_text(seq.first()?),
+            seq.get(1).map(yaml_text).unwrap_or_else(default_order),
+        )),
+        _ => None,
+    }
+}
+
+/// 行级 `limit` 的参数：`20` / `"20"` / `[20]`。`0` 当没写（别把站点截成空）。
+fn limit_arg(f: &RawFilter) -> Option<usize> {
+    let raw = list(&f.args).into_iter().next()?;
+    let n: usize = raw.trim().parse().ok()?;
+    if n == 0 {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+/// 行级 `sort` 的比较：两边都能当数字就按数字，否则按字符串
+/// （`YYYY-MM-DD…` 这种 ISO 形状正好可以字典序比较）。
+fn cmp_keys(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
+    let ord = match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => a.cmp(b),
+    };
+    if desc {
+        ord.reverse()
+    } else {
+        ord
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 日期：dateparse / timeparse / reltime
+// ---------------------------------------------------------------------------
+
+/// `dateparse` / `timeparse`：按定义里给的 .NET 布局串逐个试，成功返回毫秒时间戳。
+///
+/// Cardigann 的语义是「按给出的布局精确解析」（不做自然语言猜测），这里照做；
+/// 全都对不上就返回 `None` —— 调用方把它当「没有日期」，而不是把原文留在 `date` 字段里。
+fn parse_with_layouts(value: &str, layouts: &[String]) -> Option<i64> {
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    for layout in layouts {
+        let Some(fmt) = dotnet_format(layout) else {
+            continue;
+        };
+        // 带时区偏移的布局（`%z`）只有 `DateTime<FixedOffset>` 解析得出来
+        if fmt.contains("%z") {
+            if let Ok(dt) = DateTime::<FixedOffset>::parse_from_str(v, &fmt) {
+                return Some(dt.timestamp_millis());
+            }
+        }
+        if let Ok(dt) = NaiveDateTime::parse_from_str(v, &fmt) {
+            return Some(Utc.from_utc_datetime(&dt).timestamp_millis());
+        }
+        if let Ok(d) = NaiveDate::parse_from_str(v, &fmt) {
+            let dt = d.and_hms_opt(0, 0, 0)?;
+            return Some(Utc.from_utc_datetime(&dt).timestamp_millis());
+        }
+    }
+    None
+}
+
+/// 毫秒时间戳 → `YYYY-MM-DD HH:MM:SS`（UTC）。空串 = 没有日期。
+///
+/// ⚠️ 这个形状是**故意的**：`bt_core::normalize` 认它，所以日期能一路走到
+/// `TorrentResult::date`，UI 上不再是原始文本。
+fn format_ts(ts: i64) -> String {
+    match Utc.timestamp_millis_opt(ts).single() {
+        Some(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+        None => String::new(),
+    }
+}
+
+/// .NET（Cardigann 用）布局串 → chrono 格式串。
+///
+/// 只翻常见的 token；翻不动的字母**当字面量**保留（chrono 里非 `%` 开头就是字面量），
+/// 于是那种布局解析时会失败、自动落到下一个布局 —— 比猜错语义安全。
+fn dotnet_format(fmt: &str) -> Option<String> {
+    let chars: Vec<char> = fmt.chars().collect();
+    let mut out = String::with_capacity(fmt.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let mut n = 1;
+        while i + n < chars.len() && chars[i + n] == c {
+            n += 1;
+        }
+        let token: &str = match c {
+            'y' => {
+                if n >= 4 {
+                    "%Y"
+                } else {
+                    "%y"
+                }
+            }
+            'M' => match n {
+                1 | 2 => "%m",
+                3 => "%b",
+                _ => "%B",
+            },
+            'd' => match n {
+                1 | 2 => "%d",
+                3 => "%a",
+                _ => "%A",
+            },
+            'H' => "%H",
+            'h' => "%I",
+            'm' => "%M",
+            's' => "%S",
+            't' => "%p",
+            // .NET `zzz` = `+08:00`；`z` / `zz` 是 1–2 位偏移，chrono 对不上，当字面量
+            'z' => {
+                if n == 3 {
+                    "%:z"
+                } else {
+                    ""
+                }
+            }
+            _ => "",
+        };
+        if token.is_empty() {
+            for _ in 0..n {
+                if c == '%' {
+                    out.push_str("%%");
+                } else {
+                    out.push(c);
+                }
+            }
+        } else {
+            out.push_str(token);
+        }
+        i += n;
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 编码：urldecode / htmldecode / htmlencode
+// ---------------------------------------------------------------------------
+
+/// `%41%42` → `AB`。**不**把 `+` 当空格（Cardigann 的 urldecode 是 `Uri.UnescapeDataString`）。
+fn urldecode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    Some(match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => return None,
+    })
+}
+
+/// 只解最常见的实体（命名 6 个 + 数字实体）。认不出的原样保留 —— 别吞内容。
+fn html_decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos..];
+        let Some(end) = tail.find(';').filter(|e| *e <= 10) else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let ent = &tail[1..end];
+        match ent {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" | "#39" => out.push('\''),
+            "nbsp" => out.push(' '),
+            _ => match decode_numeric(ent) {
+                Some(c) => out.push(c),
+                None => out.push_str(&tail[..=end]),
+            },
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_numeric(ent: &str) -> Option<char> {
+    let num = ent.strip_prefix('#')?;
+    let hex = num.strip_prefix('x').or_else(|| num.strip_prefix('X'));
+    let code = match hex {
+        Some(h) => u32::from_str_radix(h, 16).ok()?,
+        None => num.parse::<u32>().ok()?,
+    };
+    char::from_u32(code)
+}
+
+fn html_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// 拉一次并解析。**永不 panic、永不返回 `Err`**。
@@ -807,9 +1182,9 @@ search:
             apply_filters("x|y|z", &[f("{name: split, args: ['|', '1']}")]),
             "y"
         );
-        // 不认识的 filter 原样放行（不能丢站）
+        // 不认识的 filter 原样放行（不能丢站）—— 这里用 `type`，它确实还没实现
         assert_eq!(
-            apply_filters("keep", &[f("{name: dateparse, args: 'yyyy-MM-dd'}")]),
+            apply_filters("keep", &[f("{name: type, args: 'magnet'}")]),
             "keep"
         );
     }
@@ -890,11 +1265,11 @@ impl crate::Provider for RuleProvider {
 // 用户规则（`sources.json` 的 `rule` 字段）
 // ---------------------------------------------------------------------------
 
-/// 我们**实现**的 filter 白名单。
+/// 字段级 filter 白名单（`search.fields.*.filters`）—— **我们真的实现了**的那些。
 ///
-/// 白名单外的一律拒绝导入 —— 不是"悄悄忽略"。否则用户写了 `dateparse` 却发现日期是空的，
+/// 白名单外的一律拒绝导入 —— 不是"悄悄忽略"。否则用户写了没实现的 filter 却发现字段是空的，
 /// 会以为是站点问题（`docs/SOURCES-DESIGN.md` D3：失败归因要清楚）。
-pub const SUPPORTED_FILTERS: [&str; 7] = [
+pub const FIELD_FILTERS: &[&str] = &[
     "replace",
     "re_replace",
     "append",
@@ -902,14 +1277,65 @@ pub const SUPPORTED_FILTERS: [&str; 7] = [
     "trim",
     "split",
     "regexp",
+    // 2026-12-03：日期 / 文本 / 编码
+    "dateparse",
+    "timeparse",
+    "reltime",
+    "andmatch",
+    "tolower",
+    "toupper",
+    "trimprefix",
+    "trimsuffix",
+    "urldecode",
+    "htmldecode",
+    "htmlencode",
+];
+
+/// 行级 filter 白名单（`search.rows.filters`）。`andmatch` 两边都有（上游语义如此）。
+pub const ROW_FILTERS: &[&str] = &["andmatch", "sort", "limit"];
+
+/// 给用户看的一行白名单（`import_error_text` 用）。
+///
+/// ⚠️ 它只是 [`FIELD_FILTERS`] ∪ [`ROW_FILTERS`] 的并集，**不参与校验** ——
+/// 某个 filter 能不能用在某个位置，看上面两张表（有单测钉着不漂移）。
+pub const SUPPORTED_FILTERS: &[&str] = &[
+    "replace",
+    "re_replace",
+    "append",
+    "prepend",
+    "trim",
+    "split",
+    "regexp",
+    "dateparse",
+    "timeparse",
+    "reltime",
+    "andmatch",
+    "tolower",
+    "toupper",
+    "trimprefix",
+    "trimsuffix",
+    "urldecode",
+    "htmldecode",
+    "htmlencode",
+    "sort",
+    "limit",
 ];
 
 /// 规则里第一个**不支持**的 filter 名（`None` = 全在白名单内）。
+///
+/// 字段级与行级分开查 —— `sort` 挂在字段上也算错（它只有行级语义）。
 pub fn unsupported_filter(def: &Definition) -> Option<String> {
     let search = def.search.as_ref()?;
     for field in search.fields.values() {
         for f in &field.filters {
-            if !SUPPORTED_FILTERS.contains(&f.name.as_str()) {
+            if !FIELD_FILTERS.contains(&f.name.as_str()) {
+                return Some(f.name.clone());
+            }
+        }
+    }
+    if let Some(rows) = &search.rows {
+        for f in &rows.filters {
+            if !ROW_FILTERS.contains(&f.name.as_str()) {
                 return Some(f.name.clone());
             }
         }
@@ -1015,7 +1441,14 @@ pub fn unsupported_filters(def: &Definition) -> Vec<String> {
     };
     for field in search.fields.values() {
         for f in &field.filters {
-            if !SUPPORTED_FILTERS.contains(&f.name.as_str()) && !out.contains(&f.name) {
+            if !FIELD_FILTERS.contains(&f.name.as_str()) && !out.contains(&f.name) {
+                out.push(f.name.clone());
+            }
+        }
+    }
+    if let Some(rows) = &search.rows {
+        for f in &rows.filters {
+            if !ROW_FILTERS.contains(&f.name.as_str()) && !out.contains(&f.name) {
                 out.push(f.name.clone());
             }
         }
@@ -1105,22 +1538,25 @@ mod rule_tests {
     #[test]
     fn unsupported_filters_are_rejected_with_the_name() {
         let mut v = flat_rule();
-        v["fields"]["title"]["filters"] = serde_json::json!([{ "name": "dateparse" }]);
+        v["fields"]["title"]["filters"] = serde_json::json!([{ "name": "type" }]);
         // 名字要带在错误里 —— 用户才知道该删哪个
-        assert_eq!(
-            from_user_rule(&v).unwrap_err(),
-            "unsupported_filter:dateparse"
-        );
+        assert_eq!(from_user_rule(&v).unwrap_err(), "unsupported_filter:type");
 
         // 白名单内的照旧通过
         let mut v = flat_rule();
         v["fields"]["title"]["filters"] = serde_json::json!([{ "name": "trim" }]);
         assert!(from_user_rule(&v).is_ok());
+
+        // 2026-12-03 起 dateparse 是**实现过**的 ⇒ 手写规则不再被它挡住
+        let mut v = flat_rule();
+        v["fields"]["title"]["filters"] =
+            serde_json::json!([{ "name": "dateparse", "args": "yyyy-MM-dd" }]);
+        assert!(from_user_rule(&v).is_ok());
     }
 
     #[test]
     fn third_party_definitions_tolerate_unknown_filters_but_report_them() {
-        // 真实情况：6 个默认中文索引器里 5 个用了 dateparse。
+        // 真实情况：很多定义用了我们没实现的 filter（`type` 是最常见的一个）。
         // 拒绝它们 = 用户看到「成功 6/6」却一条结果都没有。
         let yaml = r#"
 type: public
@@ -1139,13 +1575,183 @@ search:
       filters:
         - name: dateparse
           args: "yyyy-MM-dd"
+        - name: type
+          args: magnet
 "#;
         let def = parse_definition(yaml).unwrap();
         // 目录路径：只校验结构，filter 放行
         assert!(validate_rule(def.clone()).is_ok());
-        assert_eq!(unsupported_filters(&def), vec!["dateparse"]);
+        // `dateparse` 已经实现 ⇒ 只报 `type`
+        assert_eq!(unsupported_filters(&def), vec!["type"]);
         // 手写路径：仍报名字（用户能改）
         assert!(from_user_rule(&serde_json::to_value(&def).unwrap()).is_err());
+    }
+
+    #[test]
+    fn dateparse_turns_raw_text_into_a_real_date() {
+        let f = |yaml: &str| -> RawFilter { serde_yaml::from_str(yaml).unwrap() };
+
+        assert_eq!(
+            apply_filters("2024-03-05", &[f("{name: dateparse, args: 'yyyy-MM-dd'}")]),
+            "2024-03-05 00:00:00"
+        );
+        // 多个布局逐个试：第一个对不上就用第二个
+        assert_eq!(
+            apply_filters(
+                "05.03.2024 13:45",
+                &[f(
+                    "{name: dateparse, args: ['yyyy-MM-dd', 'dd.MM.yyyy HH:mm']}"
+                )]
+            ),
+            "2024-03-05 13:45:00"
+        );
+        // 月名 + 不补零的日（chrono 解析对补零是宽松的）
+        assert_eq!(
+            apply_filters("Mar 5 2024", &[f("{name: dateparse, args: 'MMM d yyyy'}")]),
+            "2024-03-05 00:00:00"
+        );
+        // 解析不出来 ⇒ 空串（字段落成 `—`），**不能**把原文当日期用
+        assert_eq!(
+            apply_filters("昨天", &[f("{name: dateparse, args: 'yyyy-MM-dd'}")]),
+            ""
+        );
+        // 真正的判据：输出必须能被 bt-core 认成日期（否则「日期不再是原始文本」只是口号）
+        let normalized = apply_filters("2024-03-05", &[f("{name: dateparse, args: 'yyyy-MM-dd'}")]);
+        assert_eq!(
+            bt_core::normalize::format_date(bt_core::normalize::parse_date(Some(
+                &NumOrText::Text(normalized)
+            ))),
+            "2024-03-05"
+        );
+    }
+
+    #[test]
+    fn reltime_and_the_text_filters_do_what_they_say() {
+        let f = |yaml: &str| -> RawFilter { serde_yaml::from_str(yaml).unwrap() };
+
+        // reltime 复用 bt-core 那套「3 hours ago / yesterday / 昨天」的解析
+        assert!(!apply_filters("2 hours ago", &[f("{name: reltime}")]).is_empty());
+        assert_eq!(
+            apply_filters(
+                "1080p BluRay x264",
+                &[f("{name: andmatch, args: ['1080p', 'bluray']}")]
+            ),
+            "1080p BluRay x264"
+        );
+        assert_eq!(
+            apply_filters(
+                "1080p WEB-DL",
+                &[f("{name: andmatch, args: ['1080p', 'BluRay']}")]
+            ),
+            ""
+        );
+        assert_eq!(apply_filters("AbC", &[f("{name: tolower}")]), "abc");
+        assert_eq!(apply_filters("AbC", &[f("{name: toupper}")]), "ABC");
+        assert_eq!(
+            apply_filters("[4K] 片名", &[f("{name: trimprefix, args: '[4K] '}")]),
+            "片名"
+        );
+        assert_eq!(
+            apply_filters("片名 [4K]", &[f("{name: trimsuffix, args: ' [4K]'}")]),
+            "片名"
+        );
+        assert_eq!(
+            apply_filters("a%20b%2Fc", &[f("{name: urldecode}")]),
+            "a b/c"
+        );
+        assert_eq!(
+            apply_filters("a &amp; b &#39;q&#39;", &[f("{name: htmldecode}")]),
+            "a & b 'q'"
+        );
+        assert_eq!(
+            apply_filters("a & b <c>", &[f("{name: htmlencode}")]),
+            "a &amp; b &lt;c&gt;"
+        );
+    }
+
+    #[test]
+    fn row_level_sort_and_limit_are_applied() {
+        let yaml = r#"
+type: public
+links: [https://example.com/]
+search:
+  paths:
+    - path: search
+  rows:
+    selector: "table tbody tr"
+    filters:
+      - name: sort
+        args:
+          by: date
+          order: desc
+      - name: limit
+        args: 2
+  fields:
+    title:
+      selector: a
+    date:
+      selector: "td.d"
+"#;
+        let def = parse_definition(yaml).unwrap();
+        assert!(is_supported(&def));
+        assert!(
+            unsupported_filter(&def).is_none(),
+            "行级 sort / limit 必须在白名单里"
+        );
+
+        let html = r#"
+            <table><tbody>
+              <tr><td class="d">2024-01-01</td><td><a>old</a></td></tr>
+              <tr><td class="d">2024-03-01</td><td><a>new</a></td></tr>
+              <tr><td class="d">2024-02-01</td><td><a>mid</a></td></tr>
+            </tbody></table>
+        "#;
+        let rows = parse_rows(&def, "cardigann:t", html, "https://example.com");
+        // 三行 → 按 date 降序 → 只留前两条
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "new");
+        assert_eq!(rows[1].name, "mid");
+        // 日期真的进了 TorrentResult（不是原始文本）
+        assert_eq!(rows[0].date_text, "2024-03-01");
+    }
+
+    #[test]
+    fn row_level_andmatch_drops_rows_without_the_keywords() {
+        let yaml = r#"
+type: public
+links: [https://example.com/]
+search:
+  paths:
+    - path: search
+  rows:
+    selector: "table tbody tr"
+    filters:
+      - name: andmatch
+        args: ["1080p"]
+  fields:
+    title:
+      selector: a
+"#;
+        let def = parse_definition(yaml).unwrap();
+        let html = r#"
+            <table><tbody>
+              <tr><td><a>片名 1080p</a></td></tr>
+              <tr><td><a>片名 720p</a></td></tr>
+            </tbody></table>
+        "#;
+        let rows = parse_rows(&def, "cardigann:t", html, "https://example.com");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "片名 1080p");
+    }
+
+    #[test]
+    fn the_two_whitelists_stay_in_step_with_the_public_one() {
+        for f in FIELD_FILTERS.iter().chain(ROW_FILTERS.iter()) {
+            assert!(
+                SUPPORTED_FILTERS.contains(f),
+                "{f} 在字段/行白名单里，却没进 SUPPORTED_FILTERS（报错文案会漏掉它）"
+            );
+        }
     }
 
     #[test]

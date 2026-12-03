@@ -135,7 +135,7 @@ Releases 里还有一个 `BT-Search-Tauri-Setup-<版本>.exe`。⚠️ 它构建
 | 网盘 tab 一直空 / 报未配置 | PanSou 服务没起，或地址 / token 不对 | 先确认服务可达，再回「设置 → 网盘」核对 |
 | 提示「已推送到 qBittorrent」但客户端里没有 | qB 拒绝时回的是 HTTP 200 + 正文 `Fails.`，不是错误码（同一磁力重复推送常见） | 应用已识别该响应；若仍报成功，检查磁力是否已存在于客户端 |
 | Torznab / Jackett 显示 0 结果，配置看着没错 | 索引器用 HTTP 200 + `<error code="100">` 报错，与「真的没结果」外形相同 | 应用已探测 `<error>` 节点；仍未定位就看 API key 与索引器是否启用 |
-| 目录站点的日期显示为原始文本 | 抓取定义里的 `dateparse` / `timeparse` 等 filter 未实现 | 已知缺口，不影响标题 / 磁力 / 做种数 |
+| 目录站点的某些字段仍是原始文本 | 该定义用了**尚未实现**的 filter（如 `type` / `datefilter`），按原样处理 | 拉取定义时会报「M 个 filter 未实现（按原样处理）」；日期类（`dateparse` / `timeparse` / `reltime`）已实现 |
 | 目录「拉取定义」显示「可搜 5 / 8」 | 另外 3 个成员的定义结构上跑不了（要登录 / 用 POST / 没有行选择器） | 看状态栏括号里的原因；这类站点本版本搜不了，不是网络问题 |
 | 首次启动要 1 秒以上 | Defender 首次扫描 + 冷盘读取大文件 | 同路径第二次启动明显更快；属系统首次扫描 |
 
@@ -148,7 +148,7 @@ Releases 里还有一个 `BT-Search-Tauri-Setup-<版本>.exe`。⚠️ 它构建
 | 缓存与本地库 | **无结果缓存、无收藏、无搜索历史**（旧 Node 版有这三项，退役时未迁移过来） |
 | 网盘 | 强依赖外部 PanSou 服务，应用不内建、不托管 |
 | 安全 | 下载器密码 / token / API key 均**明文**落在数据目录，没有加密；本机多人共用的机器上需自行注意 |
-| 抓取规则 | Cardigann 只实现 7 个 filter（`replace` / `re_replace` / `append` / `prepend` / `trim` / `split` / `regexp`） |
+| 抓取规则 | Cardigann 实现 **20 个 filter**：字段级 18（`replace` / `re_replace` / `append` / `prepend` / `trim` / `split` / `regexp` / `dateparse` / `timeparse` / `reltime` / `andmatch` / `tolower` / `toupper` / `trimprefix` / `trimsuffix` / `urldecode` / `htmldecode` / `htmlencode`）+ 行级 3（`andmatch` / `sort` / `limit`，`andmatch` 两边都有）；其余按原样处理并报告 |
 | 稳定性验证 | 数据源相关功能以单测 + 编译为主，**端到端真机验证仍有空白**；「零运行时依赖」缺一台未装 VC++ 运行库的干净机器做最终确认 |
 
 ## 许可证

@@ -128,10 +128,12 @@
    → **逐条勾选清单：[`docs/E2E-CHECKLIST.md`](E2E-CHECKLIST.md)**（每步都有预期文案与失败定位）。
 2. **S2 的最后一步：干净 Windows 双击**。本机能机器验的都验完了（导入表 24 个全系统 DLL +
    净化环境启动），差的只是「一台没装 VC++ Redistributable 的机器」。
-3. **Cardigann 只实现了 7 个 filter**（`replace` / `re_replace` / `append` / `prepend` / `trim` /
-   `split` / `regexp`）。真实高频的 `dateparse` / `timeparse` / `andmatch` / `sort` 没做 ⇒
-   目录站点的**日期字段是原始文本**（不影响标题 / 磁力 / 做种数）。要补就扩 `SUPPORTED_FILTERS`，
-   注意同步改 `unsupported_filter` 的报错文案。
+3. ~~**Cardigann 只实现了 7 个 filter**~~ —— ✅ **2026-12-03 已补**（本批第 ③ 项）：
+   字段级 +11（`dateparse` / `timeparse` / `reltime` / `andmatch` / `tolower` / `toupper` /
+   `trimprefix` / `trimsuffix` / `urldecode` / `htmldecode` / `htmlencode`），
+   行级 +3（`andmatch` / `sort` / `limit`，`rows.filters` 之前被整个忽略）。
+   日期现在落在 `TorrentResult::date`（输出 `YYYY-MM-DD HH:MM:SS`，UTC）；
+   白名单拆成 `FIELD_FILTERS` / `ROW_FILTERS` 两张表，`SUPPORTED_FILTERS` 只用于报错文案。
 4. **首次运行 1.1–1.6 s 超 1 s 目标**：主因 Defender 首次扫描 + 冷盘读 20MB。要压下来得改启动路径
    （延迟加载字体/GL），但**本机不能编译**，盲改不划算。
 5. **`latest.yml` 竞态**：全仓无 `electron-updater` 引用 ⇒ 实际影响 ≈ 0，不修。
@@ -139,6 +141,20 @@
    详情面板**封面图**（只做影视/网盘行，另开 `poster` 字段，不动 `TorrentResult` ⇒ 不碰 M6 门）、
    **Mocha/Latte 主题切换**（两步走：色表可切换 → 切主题时用 `set_row_data` 就地重建高亮）。
 7. ~~Node 版退役方向待拍板~~ —— **2026-11-27 已拍板并执行完毕**（含 Electron），见下一节。
+
+## 🎯 接下来要实现：后四项（2026-12-03 定下来的一批）
+
+> 口径：上一轮「还挂着的事」里被列在第 3–6 位的那四条，**从「待办」提为「本批要做」**。
+> 顺序按「能不能在本机验完」排 —— 本机没有 cargo，能靠单测保证的先做。
+
+| # | 事项 | 落点 | 验收 |
+|---|---|---|---|
+| ③ ✅ | **Cardigann 补 filter**：`dateparse` / `timeparse` / `reltime`（日期不再留原文）+ `andmatch` + `tolower`/`toupper` + `trimprefix`/`trimsuffix` + `urldecode`/`htmldecode`/`htmlencode` + **行级** `andmatch`/`sort`/`limit` | `crates/bt-providers/src/cardigann.rs`（`FIELD_FILTERS` / `ROW_FILTERS` / `apply_filters` / `parse_rows`） | 单测：布局串 → `YYYY-MM-DD HH:MM:SS`；行级 `sort`/`limit` 真生效；手写规则不再误拒 `dateparse` |
+| ④ | **公共索引器接线**：Cardigann 目录定义接进磁力模式的聚合层 | `bt-app`（registry 装配 + 设置开关） | 先答 `docs/DATA-SOURCES.md` §6 那三个问题（清单缓存 / 存活体检 / 与手写 provider 去重），再动手 |
+| ⑤ | **UI 设计稿剩两项**：详情面板封面图（只做影视/网盘行，`poster` 另开字段、**不动** `TorrentResult`）+ Mocha/Latte 主题切换（两步：色表可切 → 切主题就地重建高亮） | `ui/app.slint` / `ui_model.rs` / `main.rs` | `--selftest` 仍 12/12；出包真机看封面不抖行高、切主题不丢滚动位置 |
+| ⑥ | **零碎**：`demo` 引擎（`ProviderInfo.demo` 现在恒 `false`）、单域名 provider 补镜像（**先验可达再加**，否则每搜白等 10s）、首次启动 1.1–1.6s | `bt-providers`（registry / 新 `demo.rs`） | `demo` 进 registry 后能被 `--selftest` 用上；镜像只加实测可达的 |
+
+⚠️ **③ 是 ④ 的前置**：目录站点的日期如果还是原始文本，接进聚合层之后「按日期排序」就是假的。
 
 ## ✅ 已执行：Node / Electron 退役（2026-11-27，提交 `012f5db`）
 
