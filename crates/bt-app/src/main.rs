@@ -2549,16 +2549,17 @@ fn finish(weak: &slint::Weak<AppWindow>, key: u64, msg: String) {
 /// 而下标是"权威 `rows` 里的位置"，筛选状态下两者不同 ⇒ 用下标会把**别的行**的内容
 /// 画到这张卡上。行已经不在视图里（被筛掉 / 被新搜索清掉）就什么也不做。
 fn refresh_row(st: &UiState, key: u64) {
-    let found = {
-        let view = st.app.view();
-        view.iter()
-            .position(|r| r.key == key)
-            .map(|pos| (pos, to_slint_row(view[pos], &st.selected)))
-    };
-    let Some((pos, row)) = found else {
+    // ⚠️ 模型里装的是**合并视图**（一行可能代表一组）⇒ 要按"组里是否含这个 key"定位，
+    // 不能按 rows 下标。off 模式下 view_rows 一行一组，位置与老的 view() 完全一致。
+    let rows = st.app.view_rows();
+    let Some(pos) = rows
+        .iter()
+        .position(|v| v.sources.iter().any(|i| st.app.rows[*i].key == key))
+    else {
         return;
     };
-    st.rows_model.set_row_data(pos, row);
+    st.rows_model
+        .set_row_data(pos, to_slint_row_v(&rows[pos], st));
 }
 
 // ---------------------------------------------------------------------------
@@ -2585,16 +2586,12 @@ fn toggle_row(ui: &AppWindow, idx: i32) {
         } else {
             st.selected.insert(key);
         }
-        let pos = st.app.view().iter().position(|r| r.idx == idx);
+        // 同 refresh_row：模型是合并视图，按「组的 leader idx」定位
+        let rows = st.app.view_rows();
+        let pos = rows.iter().position(|v| st.app.rows[v.leader].idx == idx);
         if let Some(pos) = pos {
-            let row = st
-                .app
-                .view()
-                .get(pos)
-                .map(|r| to_slint_row(*r, &st.selected));
-            if let Some(row) = row {
-                st.rows_model.set_row_data(pos, row);
-            }
+            st.rows_model
+                .set_row_data(pos, to_slint_row_v(&rows[pos], &st));
         }
         let n = visible_selected(&st) as i32;
         ui.set_selected_count(n);
