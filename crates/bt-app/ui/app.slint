@@ -91,32 +91,35 @@ export struct IndexerRow {
 // Catppuccin Mocha —— 只用官方 token，不自己造中间色。
 // 语义分工（设计稿定稿）：mauve = 操作/选中，peach = 命中词，green = 做种，
 // blue = 来源链接，maroon = 低做种，red = 失败/超时。
+// ⚠️ 全部是 **in-out** 而不是 `out`：主题切换由 Rust 侧（main.rs 的
+// `apply_theme`）一次性 set 进来 —— `out` 是只读的，一个都写不进去。
+// 默认值 = Mocha（暗色）；切到 Latte 时 Rust 会覆盖这 21 个值。
 export global Theme {
-    out property <color> crust:    #11111b;
-    out property <color> mantle:   #181825;
-    out property <color> base:     #1e1e2e;
-    out property <color> surface0: #313244;
-    out property <color> surface1: #45475a;
-    out property <color> dim:      #585b70;
-    out property <color> sub:      #7f849c;
-    out property <color> subtext:  #a6adc8;
-    out property <color> text:     #cdd6f4;
-    out property <color> mauve:    #cba6f7;
-    out property <color> peach:    #fab387;
-    out property <color> green:    #a6e3a1;
-    out property <color> blue:     #89b4fa;
-    out property <color> maroon:   #eba0ac;
-    out property <color> yellow:   #f9e2af;
-    out property <color> ok:       #a6e3a1;
-    out property <color> err:      #f38ba8;
+    in-out property <color> crust:    #11111b;
+    in-out property <color> mantle:   #181825;
+    in-out property <color> base:     #1e1e2e;
+    in-out property <color> surface0: #313244;
+    in-out property <color> surface1: #45475a;
+    in-out property <color> dim:      #585b70;
+    in-out property <color> sub:      #7f849c;
+    in-out property <color> subtext:  #a6adc8;
+    in-out property <color> text:     #cdd6f4;
+    in-out property <color> mauve:    #cba6f7;
+    in-out property <color> peach:    #fab387;
+    in-out property <color> green:    #a6e3a1;
+    in-out property <color> blue:     #89b4fa;
+    in-out property <color> maroon:   #eba0ac;
+    in-out property <color> yellow:   #f9e2af;
+    in-out property <color> ok:       #a6e3a1;
+    in-out property <color> err:      #f38ba8;
     // ⚠️ Rust 侧读取的三个名字：hl（高亮）/ accent（链接）/ bg·card（旧布局用）
     // hl 按设计稿定稿是 **yellow**（关键词高亮），peach 已经不是高亮色 ——
     // 主操作色是 mauve，peach 与 yellow 同属暖色会抢焦点。改值即生效
     // （main.rs 的 accent_hex 只读这个名字）。
-    out property <color> hl:       #f9e2af;
-    out property <color> accent:   #89b4fa;
-    out property <color> bg:       #11111b;
-    out property <color> card:     #181825;
+    in-out property <color> hl:       #f9e2af;
+    in-out property <color> accent:   #89b4fa;
+    in-out property <color> bg:       #11111b;
+    in-out property <color> card:     #181825;
 }
 
 // 自绘按钮。std-widgets 的 `Button` **没有 `color`**（老坑，见文件头），
@@ -569,8 +572,13 @@ export component AppWindow inherits Window {
     in-out property <bool> config-open: false;
     // 批量选择：Rust 侧按 key 集合算出（排序会重编号 idx，不能用 idx 存选择）
     in-out property <int> selected-count: 0;
+    // 主题：0 = Mocha（暗色，默认）/ 1 = Latte（亮色）。色表由 Rust 的 `apply_theme` 灌进来，
+    // 这里只存当前模式（按钮文案与下次切换的判断都读它）。
+    in-out property <int> theme-mode: 0;
 
     callback search(string);
+    // 主题切换（Mocha ⇄ Latte）：换色 + 用新高亮色重算每一行的 markup，全在 Rust 侧。
+    callback toggle-theme();
     // 磁力 / 视频 两个 tab 的切换；以及 Video 行的「打开网页」。
     callback switch-mode(int);
     callback open-video(int);
@@ -694,6 +702,15 @@ export component AppWindow inherits Window {
 
                 Rectangle {
                     horizontal-stretch: 1;
+                }
+
+                // 主题切换：按钮文案说明**点下去会变成什么**（当前是暗色 ⇒ 显示「亮色」）。
+                AppButton {
+                    label: root.theme-mode == 0 ? "亮色" : "暗色";
+                    width: 56px;
+                    height: 26px;
+                    text-size: 11px;
+                    clicked => { root.toggle-theme(); }
                 }
 
                 AppButton {

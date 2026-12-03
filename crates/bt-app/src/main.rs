@@ -70,7 +70,7 @@ use bt_providers::{registry as provider_registry, Provider};
 // ⚠️ `Model` 这个 trait 必须在作用域里：`VecModel` 的 `row_count` / `set_row_data`
 // 是 **trait 方法**而不是固有方法 —— 少了它 CI 报
 // `no method named row_count found for struct Rc<VecModel<..>>`（首轮 CI 就踩了）。
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 
 use highlight::markup_to_styled;
 use ui_model::{AppState, ChipData, RowData, SortKey, Tone};
@@ -423,6 +423,90 @@ fn tone_color(ui: &AppWindow, tone: Tone) -> slint::Color {
         Tone::Err => t.get_err(),
         Tone::Dim => t.get_sub(),
     }
+}
+
+/// 两套色表（Catppuccin Mocha / Latte）—— 取值来源是 `.slint` 的 `Theme` 默认值 + 这里。
+///
+/// ⚠️ `Theme` 的 property 因此必须是 **in-out**（原来写的是 `out` = 只读，
+/// Rust 侧一个都 set 不进去）。
+fn apply_theme(ui: &AppWindow, mode: i32) {
+    let c = |hex: u32| Color::from_rgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    // 顺序与 `.slint` 里 `Theme` 的声明一致：
+    // crust / mantle / base / surface0 / surface1 / dim / sub / subtext / text / mauve /
+    // peach / green / blue / maroon / yellow / ok / err / hl / accent / bg / card
+    let p: [u32; 21] = if mode == 0 {
+        [
+            0x11111b, 0x181825, 0x1e1e2e, 0x313244, 0x45475a, 0x585b70, 0x7f849c, 0xa6adc8,
+            0xcdd6f4, 0xcba6f7, 0xfab387, 0xa6e3a1, 0x89b4fa, 0xeba0ac, 0xf9e2af, 0xa6e3a1,
+            0xf38ba8, 0xf9e2af, 0x89b4fa, 0x11111b, 0x181825,
+        ]
+    } else {
+        [
+            0xdce0e8, 0xe6e9ef, 0xeff1f5, 0xccd0da, 0xbcc0cc, 0x9ca0b0, 0x8c8fa1, 0x6c6f85,
+            0x4c4f69, 0x8839ef, 0xfe640b, 0x40a02b, 0x1e66f5, 0xe64553, 0xdf8e1d, 0x40a02b,
+            0xd20f39, 0xdf8e1d, 0x1e66f5, 0xdce0e8, 0xe6e9ef,
+        ]
+    };
+    let t = ui.global::<Theme>();
+    t.set_crust(c(p[0]));
+    t.set_mantle(c(p[1]));
+    t.set_base(c(p[2]));
+    t.set_surface0(c(p[3]));
+    t.set_surface1(c(p[4]));
+    t.set_dim(c(p[5]));
+    t.set_sub(c(p[6]));
+    t.set_subtext(c(p[7]));
+    t.set_text(c(p[8]));
+    t.set_mauve(c(p[9]));
+    t.set_peach(c(p[10]));
+    t.set_green(c(p[11]));
+    t.set_blue(c(p[12]));
+    t.set_maroon(c(p[13]));
+    t.set_yellow(c(p[14]));
+    t.set_ok(c(p[15]));
+    t.set_err(c(p[16]));
+    t.set_hl(c(p[17]));
+    t.set_accent(c(p[18]));
+    t.set_bg(c(p[19]));
+    t.set_card(c(p[20]));
+    ui.set_theme_mode(mode);
+}
+
+/// 切主题（Mocha ⇄ Latte）。**在 UI 线程调用**。
+///
+/// 三件事：换色表 → 用新 accent **就地**重算每行的 `title_markup` → 重灌右栏的文字色。
+/// ⚠️ 行必须逐条 `set_row_data`：整块重建模型会把滚动位置打回顶部
+/// （`rebuild_rows_model` 的注释里那条规矩就是为这个写的）。
+fn toggle_theme(ui: &AppWindow) {
+    let mode = if ui.get_theme_mode() == 0 { 1 } else { 0 };
+    apply_theme(ui, mode);
+    let accent = accent_hex(ui);
+
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.accent = accent;
+        // 先把两份值拷出来：本机没有编译器，别让 `&mut st.app` 和 `&st.query` 同时活着
+        let query = st.query.clone();
+        let accent_now = st.accent.clone();
+        st.app.rehighlight(&query, &accent_now);
+        // 先整批算完再写模型 —— 与 `rebuild_rows_model` 同一形状（借用在那次 collect 就结束）
+        let rebuilt: Vec<ResultRow> = st
+            .app
+            .view()
+            .iter()
+            .map(|r| to_slint_row(r, &st.selected))
+            .collect();
+        for (pos, row) in rebuilt.into_iter().enumerate() {
+            st.rows_model.set_row_data(pos, row);
+        }
+        st.status = match mode {
+            0 => "主题：暗色（Mocha）".to_string(),
+            _ => "主题：亮色（Latte）".to_string(),
+        };
+        ui.set_status_text(st.status.clone().into());
+    });
+    // chips / 站点开关 / 统计卡的文字颜色都取自 Theme ⇒ 重新灌一遍
+    STATE.with(|s| sync_small(ui, &s.borrow()));
 }
 
 /// provider id → 展示名（与 `video::registry()` 的 `name()` 一致）。
@@ -2667,6 +2751,15 @@ fn wire(ui: &AppWindow) {
 
     {
         let weak = ui.as_weak();
+        // 主题切换（Mocha ⇄ Latte）：换色 + 重算高亮，见 `toggle_theme`
+        {
+            let weak = ui.as_weak();
+            ui.on_toggle_theme(move || {
+                if let Some(ui) = weak.upgrade() {
+                    toggle_theme(&ui);
+                }
+            });
+        }
         ui.on_search(move |q| {
             if let Some(ui) = weak.upgrade() {
                 match ui.get_mode() {

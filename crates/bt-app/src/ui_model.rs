@@ -473,6 +473,17 @@ impl AppState {
             .collect();
     }
 
+    /// 换主题：`title_markup` 里的高亮色是**烘进去的**（见 `highlight.rs` 的注释），
+    /// 所以必须用新的 accent 把每一行重算一遍。
+    ///
+    /// ⚠️ 调用方要把结果**就地** `set_row_data` 回模型 —— 整块重建模型会把用户的
+    /// 滚动位置打回顶部（与「别整块重建」那条规矩一致）。
+    pub fn rehighlight(&mut self, query: &str, accent: &str) {
+        for r in &mut self.rows {
+            r.title_markup = highlight_markup(&r.title_plain, query, accent);
+        }
+    }
+
     /// ① 换页。页码是 UI 的，`has_more` 要等这一页跑完才知道 ⇒ 先归零
     /// （否则用户点「下一页」的瞬间按钮还会亮着，能连点）。
     pub fn set_page(&mut self, page: u32) {
@@ -1198,6 +1209,23 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// 造一行：`seeds` / `size` / `date` / `category` 都能给。
+    #[test]
+    fn rehighlight_rewrites_the_baked_highlight_colour() {
+        let mut st = AppState::new();
+        st.rows.push(RowData::from_result(
+            &hit("ubuntu 24.04", "tpb", None),
+            0,
+            1,
+            "ubuntu",
+            "#aaaaaa",
+        ));
+        assert!(st.rows[0].title_markup.contains("#aaaaaa"));
+
+        st.rehighlight("ubuntu", "#bbbbbb");
+        assert!(st.rows[0].title_markup.contains("#bbbbbb"));
+        assert!(!st.rows[0].title_markup.contains("#aaaaaa"));
+    }
+
     fn row_at(idx: i32, name: &str, seeds: i32, size: Option<i64>, cat: Option<&str>) -> RowData {
         let mut r = RowData::from_result(&hit(name, "tpb", None), idx, idx as u64, "q", "#fff");
         r.seeds = seeds;

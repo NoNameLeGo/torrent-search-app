@@ -137,9 +137,10 @@
 4. **首次运行 1.1–1.6 s 超 1 s 目标**：主因 Defender 首次扫描 + 冷盘读 20MB。要压下来得改启动路径
    （延迟加载字体/GL），但**本机不能编译**，盲改不划算。
 5. **`latest.yml` 竞态**：全仓无 `electron-updater` 引用 ⇒ 实际影响 ≈ 0，不修。
-6. **UI 设计稿还差两项**（详见 [`docs/UI-SPEC.md`](UI-SPEC.md) §5，2026-11-27 已裁清范围）：
-   详情面板**封面图**（只做影视/网盘行，另开 `poster` 字段，不动 `TorrentResult` ⇒ 不碰 M6 门）、
-   **Mocha/Latte 主题切换**（两步走：色表可切换 → 切主题时用 `set_row_data` 就地重建高亮）。
+6. ~~**UI 设计稿还差两项**~~ —— **主题切换已做（2026-12-03）**：`Theme` 21 个 property 改 `in-out`
+   + 顶栏「亮色/暗色」按钮 + `apply_theme` / `toggle_theme`（逐条 `set_row_data` 重算高亮，
+   不重建模型）。**还差封面图**：只做影视/网盘行，另开 `poster` 字段、不动 `TorrentResult`
+   （详见 `docs/UI-SPEC.md` §5.1）。待真机确认浅色对比度与滚动位置。
 7. ~~Node 版退役方向待拍板~~ —— **2026-11-27 已拍板并执行完毕**（含 Electron），见下一节。
 
 ## 🎯 接下来要实现：后四项（2026-12-03 定下来的一批）
@@ -151,7 +152,7 @@
 |---|---|---|---|
 | ③ ✅ | **Cardigann 补 filter**：`dateparse` / `timeparse` / `reltime`（日期不再留原文）+ `andmatch` + `tolower`/`toupper` + `trimprefix`/`trimsuffix` + `urldecode`/`htmldecode`/`htmlencode` + **行级** `andmatch`/`sort`/`limit` | `crates/bt-providers/src/cardigann.rs`（`FIELD_FILTERS` / `ROW_FILTERS` / `apply_filters` / `parse_rows`） | 单测：布局串 → `YYYY-MM-DD HH:MM:SS`；行级 `sort`/`limit` 真生效；手写规则不再误拒 `dateparse` |
 | ④ | **公共索引器接线**：Cardigann 目录定义接进磁力模式的聚合层 | `bt-app`（registry 装配 + 设置开关） | 先答 `docs/DATA-SOURCES.md` §6 那三个问题（清单缓存 / 存活体检 / 与手写 provider 去重），再动手 |
-| ⑤ | **UI 设计稿剩两项**：详情面板封面图（只做影视/网盘行，`poster` 另开字段、**不动** `TorrentResult`）+ Mocha/Latte 主题切换（两步：色表可切 → 切主题就地重建高亮） | `ui/app.slint` / `ui_model.rs` / `main.rs` | `--selftest` 仍 12/12；出包真机看封面不抖行高、切主题不丢滚动位置 |
+| ⑤ 🟡 | **UI 设计稿剩两项**（主题切换 2026-12-03 已完成，还差封面图）：详情面板封面图（只做影视/网盘行，`poster` 另开字段、**不动** `TorrentResult`）+ Mocha/Latte 主题切换（两步：色表可切 → 切主题就地重建高亮） | `ui/app.slint` / `ui_model.rs` / `main.rs` | `--selftest` 仍 12/12；出包真机看封面不抖行高、切主题不丢滚动位置 |
 | ⑥ | **零碎**：`demo` 引擎（`ProviderInfo.demo` 现在恒 `false`）、单域名 provider 补镜像（**先验可达再加**，否则每搜白等 10s）、首次启动 1.1–1.6s | `bt-providers`（registry / 新 `demo.rs`） | `demo` 进 registry 后能被 `--selftest` 用上；镜像只加实测可达的 |
 
 ⚠️ **③ 是 ④ 的前置**：目录站点的日期如果还是原始文本，接进聚合层之后「按日期排序」就是假的。
