@@ -333,6 +333,8 @@ struct UiState {
     timeout_secs: u64,
     /// 并发上限（落盘；默认 8）
     concurrency: usize,
+    /// 已展开的合并组（key = infoHash 小写）。只在「可展开」模式下有意义。
+    expanded: std::collections::HashSet<String>,
     /// 字幕站开关（落盘；默认三家全开）
     sub_subhd: bool,
     sub_assrt: bool,
@@ -407,6 +409,7 @@ thread_local! {
         highlight: true,
         timeout_secs: 10,
         concurrency: 8,
+        expanded: std::collections::HashSet::new(),
         sub_subhd: true,
         sub_assrt: true,
         sub_zimuku: true,
@@ -531,12 +534,7 @@ fn toggle_theme(ui: &AppWindow) {
         let accent_now = st.accent.clone();
         st.app.rehighlight(&query, &accent_now);
         // 先整批算完再写模型 —— 与 `rebuild_rows_model` 同一形状（借用在那次 collect 就结束）
-        let rebuilt: Vec<ResultRow> = st
-            .app
-            .view_rows()
-            .iter()
-            .map(|v| to_slint_row_v(v, &st))
-            .collect();
+        let rebuilt = build_model(&st);
         for (pos, row) in rebuilt.into_iter().enumerate() {
             st.rows_model.set_row_data(pos, row);
         }
@@ -660,6 +658,25 @@ fn apply_timeout(ui: &AppWindow) {
     });
 }
 
+/// 展开 / 收起一个合并组（参数是组头的 idx）。只有「可展开」模式下有效。
+///
+/// ⚠️ 展开改变**行数** ⇒ 整块重建模型（这时列表本来就在变，滚动位置没有意义）。
+fn toggle_group(ui: &AppWindow, idx: i32) {
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        let Some((_, v, _)) = model_pos(&st, |v| st.app.rows[v.leader].idx == idx) else {
+            return;
+        };
+        let Some(hash) = group_hash(&st, &v) else {
+            return;
+        };
+        if !st.expanded.remove(&hash) {
+            st.expanded.insert(hash);
+        }
+        rebuild_rows_model(ui, &mut st);
+    });
+}
+
 /// 设置里切合并方式：off / merged / expandable。默认 off（= 现状）。
 ///
 /// ⚠️ 合并方式一变，**行集合就变了** ⇒ 详情面板会指着旧 idx，必须先收起；
@@ -739,12 +756,7 @@ fn pick_highlight(ui: &AppWindow, on: bool) {
         st.highlight = on;
         let query = if on { st.query.clone() } else { String::new() };
         st.app.rehighlight(&query, &accent);
-        let rebuilt: Vec<ResultRow> = st
-            .app
-            .view_rows()
-            .iter()
-            .map(|v| to_slint_row_v(v, &st))
-            .collect();
+        let rebuilt = build_model(&st);
         for (pos, row) in rebuilt.into_iter().enumerate() {
             st.rows_model.set_row_data(pos, row);
         }
@@ -896,7 +908,7 @@ fn to_slint_row(r: &RowData, selected: &HashSet<u64>) -> ResultRow {
 ///
 /// 组头用的是 **leader**（组内做种最多的那条）的标题/大小/磁力 —— 这是
 /// `ui_model::view_rows` 定下的规则，这里只负责搬运。
-fn to_slint_row_v(v: &ViewRow, st: &UiState) -> ResultRow {
+fn to_slint_row_v(v: &ViewRow, st: &UiState, expanded: bool) -> ResultRow {
     let r = &st.app.rows[v.leader];
     ResultRow {
         idx: r.idx,
@@ -910,10 +922,77 @@ fn to_slint_row_v(v: &ViewRow, st: &UiState) -> ResultRow {
         } else {
             "".into()
         },
+        expanded,
+        is_source: false,
         seeds: r.seeds,
         leechers: r.leechers,
         action_label: r.action.label().into(),
     }
+}
+
+/// 展开后插进来的**来源子行**：站名 + 做种 + 自己的磁力（推送就推这一条）。
+fn to_slint_row_source(r: &RowData, st: &UiState) -> ResultRow {
+    ResultRow {
+        idx: r.idx,
+        selected: st.selected.contains(&r.key),
+        title_markup: markup_to_styled(&r.title_markup),
+        title_plain: r.title_plain.clone().into(),
+        meta: r.meta.clone().into(),
+        provider: r.provider.clone().into(),
+        sources_label: "".into(),
+        expanded: false,
+        is_source: true,
+        seeds: r.seeds,
+        leechers: r.leechers,
+        action_label: r.action.label().into(),
+    }
+}
+
+/// 这一组展开着吗（只有「可展开」模式 + 组里有多个来源 + 该 hash 在集合里）。
+fn group_expanded(st: &UiState, v: &ViewRow) -> bool {
+    if st.app.merge != MergeMode::Expandable || v.count() < 2 {
+        return false;
+    }
+    group_hash(st, v).is_some_and(|h| st.expanded.contains(&h))
+}
+
+/// 组的分组键（infoHash 小写）。没有 hash 的组永远不可展开。
+fn group_hash(st: &UiState, v: &ViewRow) -> Option<String> {
+    st.app.rows[v.leader]
+        .info_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(|h| h.to_ascii_lowercase())
+}
+
+/// 把合并视图**展平**成 `.slint` 模型行（可展开模式下会插入子行）。
+fn build_model(st: &UiState) -> Vec<ResultRow> {
+    let mut out = Vec::new();
+    for v in st.app.view_rows() {
+        let expanded = group_expanded(st, &v);
+        out.push(to_slint_row_v(&v, st, expanded));
+        if expanded {
+            // 跳过 leader —— 组头那行显示的就是它
+            for &i in v.sources.iter().skip(1) {
+                out.push(to_slint_row_source(&st.app.rows[i], st));
+            }
+        }
+    }
+    out
+}
+
+/// 模型里的下标（跳过展开组插进来的子行）。同时把那一组带回来。
+fn model_pos(st: &UiState, pred: impl Fn(&ViewRow) -> bool) -> Option<(usize, ViewRow, bool)> {
+    let mut pos = 0usize;
+    for v in st.app.view_rows() {
+        let expanded = group_expanded(st, &v);
+        if pred(&v) {
+            return Some((pos, v, expanded));
+        }
+        pos += 1 + if expanded { v.count() - 1 } else { 0 };
+    }
+    None
 }
 
 /// `RowData` → 详情面板（屏 03）的扁平属性。
@@ -1059,12 +1138,7 @@ fn to_slint_chip_row(c: &crate::ui_model::Chip) -> Chip {
 /// 另外排序会**重编号 `idx`**（见 `ui_model::sort_rows`），所以必须整块重建 ——
 /// 只更新现有行的内容会让 `idx` 和显示对不上，点一行会推错东西。
 fn rebuild_rows_model(ui: &AppWindow, st: &mut UiState) {
-    let view: Vec<ResultRow> = st
-        .app
-        .view_rows()
-        .iter()
-        .map(|v| to_slint_row_v(v, &st))
-        .collect();
+    let view = build_model(st);
     st.rows_model = Rc::new(VecModel::from(view));
     ui.set_rows(ModelRc::from(st.rows_model.clone()));
 }
@@ -1220,6 +1294,8 @@ fn start_search(ui: &AppWindow, query: String, page: u32) {
     let my_gen = STATE.with(|s| {
         let mut st = s.borrow_mut();
         st.app.begin_search(&targets);
+        // 新搜索没有「展开态」可继承（组都换了一批）
+        st.expanded.clear();
         st.app.set_page(page);
         st.app.sync_sites(&all);
         // #1 ⚠️ 新搜索**清掉分类筛选**：旧筛选（比如「电影」）配上新结果很可能一条都不命中，
@@ -2551,15 +2627,13 @@ fn finish(weak: &slint::Weak<AppWindow>, key: u64, msg: String) {
 fn refresh_row(st: &UiState, key: u64) {
     // ⚠️ 模型里装的是**合并视图**（一行可能代表一组）⇒ 要按"组里是否含这个 key"定位，
     // 不能按 rows 下标。off 模式下 view_rows 一行一组，位置与老的 view() 完全一致。
-    let rows = st.app.view_rows();
-    let Some(pos) = rows
-        .iter()
-        .position(|v| v.sources.iter().any(|i| st.app.rows[*i].key == key))
+    let Some((pos, v, expanded)) =
+        model_pos(st, |v| v.sources.iter().any(|i| st.app.rows[*i].key == key))
     else {
         return;
     };
     st.rows_model
-        .set_row_data(pos, to_slint_row_v(&rows[pos], st));
+        .set_row_data(pos, to_slint_row_v(&v, st, expanded));
 }
 
 // ---------------------------------------------------------------------------
@@ -2586,12 +2660,10 @@ fn toggle_row(ui: &AppWindow, idx: i32) {
         } else {
             st.selected.insert(key);
         }
-        // 同 refresh_row：模型是合并视图，按「组的 leader idx」定位
-        let rows = st.app.view_rows();
-        let pos = rows.iter().position(|v| st.app.rows[v.leader].idx == idx);
-        if let Some(pos) = pos {
+        // 同 refresh_row：模型是展平后的合并视图，位置要按组算（含展开的子行）
+        if let Some((pos, v, expanded)) = model_pos(&st, |v| st.app.rows[v.leader].idx == idx) {
             st.rows_model
-                .set_row_data(pos, to_slint_row_v(&rows[pos], &st));
+                .set_row_data(pos, to_slint_row_v(&v, &st, expanded));
         }
         let n = visible_selected(&st) as i32;
         ui.set_selected_count(n);
@@ -3117,7 +3189,7 @@ fn wire(ui: &AppWindow) {
             st.concurrency = prefs.concurrency.clamp(1, 32);
             bt_providers::aggregate::set_max_concurrent(st.concurrency);
             ui.set_concurrency(st.concurrency as i32);
-            st.app.merge = MergeMode::parse(&prefs.merge).unwrap_or(MergeMode::Off);
+            st.app.merge = MergeMode::parse(&prefs.merge).unwrap_or_default();
             ui.set_merge_mode(st.app.merge.id().into());
             st.sub_subhd = prefs.sub_subhd;
             st.sub_assrt = prefs.sub_assrt;
@@ -3186,6 +3258,14 @@ fn wire(ui: &AppWindow) {
         ui.on_pick_merge_mode(move |id| {
             if let Some(ui) = weak.upgrade() {
                 pick_merge_mode(&ui, id.to_string());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_toggle_group(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                toggle_group(&ui, idx);
             }
         });
     }

@@ -33,6 +33,10 @@ export struct ResultRow {
     provider: string,
     // 合并后的「N 个来源」徽章文案；空串 = 这不是合并组（不显示徽章）
     sources-label: string,
+    // 这一组当前是展开还是收起（只有组头有意义）
+    expanded: bool,
+    // 这一行是展开后插进来的「来源子行」（缩进、不显示勾选框）
+    is-source: bool,
     seeds: int,
     leechers: int,
     // 按钮文案由 Rust 决定："取磁力并推送" / "推送到下载器" / "解析中…"
@@ -183,12 +187,15 @@ component ResultCard inherits Rectangle {
     callback open(int);
     // 勾选 / 取消勾选一行（批量操作用）
     callback toggle(int);
+    // 展开 / 收起一个合并组（参数是组头那行的 idx）
+    callback toggle-group(int);
 
     height: 88px;
     background: transparent;
 
     VerticalLayout {
-        padding-left: 16px;
+        // 展开后的子行左缩进，视觉上挂在组头下面
+        padding-left: item.is-source ? 44px : 16px;
         padding-right: 16px;
         spacing: 0px;
 
@@ -280,6 +287,15 @@ component ResultCard inherits Rectangle {
             // 动作（Rust 决定文案：取磁力/推送/解析中）+ 详情
             HorizontalLayout {
                 spacing: 6px;
+
+                // 合一组的组头才有展开/收起
+                if item.sources-label != "" : AppButton {
+                    label: item.expanded ? "收起" : "展开";
+                    width: 56px;
+                    height: 30px;
+                    text-size: 11px;
+                    clicked => { root.toggle-group(item.idx); }
+                }
 
                 AppButton {
                     label: "详情";
@@ -663,6 +679,8 @@ export component AppWindow inherits Window {
     callback pick-sub-site(string);
     // 合并方式：off / merged / expandable
     callback pick-merge-mode(string);
+    // 展开 / 收起一个合并组（参数是组头的 idx）
+    callback toggle-group(int);
     // 视频行的「详情」（模式 1 的大图面板）
     callback open-video-detail(int);
     callback close-video-detail();
@@ -961,8 +979,14 @@ export component AppWindow inherits Window {
                         text-size: 11px;
                         clicked => { root.pick-merge-mode("merged"); }
                     }
+                    AppButton {
+                        label: root.merge-mode == "expandable" ? "[可展开]" : "可展开";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-merge-mode("expandable"); }
+                    }
                     Text {
-                        text: "同一 infoHash 的多站结果合成一行；没有 hash 的仍单列";
+                        text: "同一 infoHash 合成一行；「可展开」还能点开看每一家（没有 hash 的仍单列）";
                         font-size: 11px;
                         color: Theme.dim;
                         horizontal-stretch: 1;
@@ -1397,6 +1421,7 @@ export component AppWindow inherits Window {
                             push(idx) => { root.push-row(idx); }
                             open(idx) => { root.open-row(idx); }
                             toggle(idx) => { root.toggle-row(idx); }
+                            toggle-group(idx) => { root.toggle-group(idx); }
                         }
                     }
 

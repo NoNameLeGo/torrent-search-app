@@ -204,7 +204,8 @@ fn default_concurrency() -> usize {
 }
 
 fn default_merge() -> String {
-    "off".to_string()
+    // 用户拍板：默认「可展开」（其余开关仍默认 = 老行为，只这一个有意改默认）
+    "expandable".to_string()
 }
 
 fn default_timeout_secs() -> u64 {
