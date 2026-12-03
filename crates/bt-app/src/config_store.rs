@@ -187,6 +187,9 @@ pub struct StoredUi {
     /// 并发上限。默认 8 = 加这个选项之前的行为
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
+    /// 跨站合并：off / merged / expandable（默认 off = 现状；C 档下一轮接）
+    #[serde(default = "default_merge")]
+    pub merge: String,
     /// 字幕站（三家默认全开 = 老行为）
     #[serde(default = "yes")]
     pub sub_subhd: bool,
@@ -198,6 +201,10 @@ pub struct StoredUi {
 
 fn default_concurrency() -> usize {
     8
+}
+
+fn default_merge() -> String {
+    "off".to_string()
 }
 
 fn default_timeout_secs() -> u64 {
@@ -222,6 +229,7 @@ impl Default for StoredUi {
             sort_asc: false,
             timeout_secs: default_timeout_secs(),
             concurrency: default_concurrency(),
+            merge: default_merge(),
             sub_subhd: true,
             sub_assrt: true,
             sub_zimuku: true,

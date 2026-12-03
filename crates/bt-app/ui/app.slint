@@ -31,6 +31,8 @@ export struct ResultRow {
     title-plain: string,
     meta: string,
     provider: string,
+    // 合并后的「N 个来源」徽章文案；空串 = 这不是合并组（不显示徽章）
+    sources-label: string,
     seeds: int,
     leechers: int,
     // 按钮文案由 Rust 决定："取磁力并推送" / "推送到下载器" / "解析中…"
@@ -243,6 +245,25 @@ component ResultCard inherits Rectangle {
                     text: item.meta;
                     color: Theme.sub;
                     font-size: 11px;
+                }
+            }
+
+            // 合并组头：「N 个来源」徽章（空串 = 不显示）
+            if item.sources-label != "" : Rectangle {
+                width: 92px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.surface0;
+                border-width: 1px;
+                border-color: Theme.surface1;
+                vertical-alignment: center;
+
+                Text {
+                    text: item.sources-label;
+                    font-size: 10px;
+                    color: Theme.yellow;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
 
@@ -613,6 +634,8 @@ export component AppWindow inherits Window {
     in-out property <string> adv-timeout: "10";
     // 并发档位（默认 8 = 现状）
     in-out property <int> concurrency: 8;
+    // 合并方式：off / merged / expandable（默认 off = 现状；C 档在下一轮接）
+    in-out property <string> merge-mode: "off";
     // 字幕站开关（默认三家全开 = 现状）
     in-out property <bool> sub-subhd: true;
     in-out property <bool> sub-assrt: true;
@@ -637,6 +660,8 @@ export component AppWindow inherits Window {
     callback pick-concurrency(int);
     // 字幕站开关：id 是 subs::SubtitleSite.id（subhd / assrt / zimuku）
     callback pick-sub-site(string);
+    // 合并方式：off / merged / expandable
+    callback pick-merge-mode(string);
     // 视频行的「详情」（模式 1 的大图面板）
     callback open-video-detail(int);
     callback close-video-detail();
@@ -908,6 +933,37 @@ export component AppWindow inherits Window {
                         text: root.downloader-status;
                         color: Theme.sub;
                         font-size: 11px;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // ---- 跨站合并（默认关 = 现状）----
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "合并";
+                        width: 72px;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                    }
+                    AppButton {
+                        label: root.merge-mode == "off" ? "[不合并]" : "不合并";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-merge-mode("off"); }
+                    }
+                    AppButton {
+                        label: root.merge-mode == "merged" ? "[合并]" : "合并";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-merge-mode("merged"); }
+                    }
+                    Text {
+                        text: "同一 infoHash 的多站结果合成一行；没有 hash 的仍单列";
+                        font-size: 11px;
+                        color: Theme.dim;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }

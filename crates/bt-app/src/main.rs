@@ -73,7 +73,7 @@ use bt_providers::{registry as provider_registry, Provider};
 use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 
 use highlight::markup_to_styled;
-use ui_model::{AppState, ChipData, RowData, SortKey, Tone};
+use ui_model::{AppState, ChipData, MergeMode, RowData, SortKey, Tone, ViewRow};
 
 // ---------------------------------------------------------------------------
 // 进程级共享（都是 Send + Sync，可以安全地被后台任务借）
@@ -457,6 +457,7 @@ fn save_ui_prefs(st: &UiState) {
         sort_asc: st.app.sort_asc,
         timeout_secs: st.timeout_secs,
         concurrency: st.concurrency,
+        merge: st.app.merge.id().to_string(),
         sub_subhd: st.sub_subhd,
         sub_assrt: st.sub_assrt,
         sub_zimuku: st.sub_zimuku,
@@ -532,9 +533,9 @@ fn toggle_theme(ui: &AppWindow) {
         // 先整批算完再写模型 —— 与 `rebuild_rows_model` 同一形状（借用在那次 collect 就结束）
         let rebuilt: Vec<ResultRow> = st
             .app
-            .view()
+            .view_rows()
             .iter()
-            .map(|r| to_slint_row(r, &st.selected))
+            .map(|v| to_slint_row_v(v, &st))
             .collect();
         for (pos, row) in rebuilt.into_iter().enumerate() {
             st.rows_model.set_row_data(pos, row);
@@ -659,6 +660,30 @@ fn apply_timeout(ui: &AppWindow) {
     });
 }
 
+/// 设置里切合并方式：off / merged / expandable。默认 off（= 现状）。
+///
+/// ⚠️ 合并方式一变，**行集合就变了** ⇒ 详情面板会指着旧 idx，必须先收起；
+/// 行模型整块重建（合并本身就改变了行数，滚动位置没有意义）。
+fn pick_merge_mode(ui: &AppWindow, id: String) {
+    let Some(mode) = MergeMode::parse(&id) else {
+        return;
+    };
+    close_detail(ui);
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.app.merge = mode;
+        ui.set_merge_mode(id.clone().into());
+        rebuild_rows_model(ui, &mut st);
+        st.status = match mode {
+            MergeMode::Off => "合并：关（一站一行）".to_string(),
+            MergeMode::Merged => "合并：开（同资源合成一行）".to_string(),
+            MergeMode::Expandable => "合并：可展开（展开 UI 下一版接入）".to_string(),
+        };
+        ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
+    });
+}
+
 /// 设置里开关某个字幕站（默认三家全开 = 加这个开关之前的行为）。
 ///
 /// 只影响详情面板里「找字幕」那一排按钮 —— 不涉及搜索、不影响已有结果。
@@ -716,9 +741,9 @@ fn pick_highlight(ui: &AppWindow, on: bool) {
         st.app.rehighlight(&query, &accent);
         let rebuilt: Vec<ResultRow> = st
             .app
-            .view()
+            .view_rows()
             .iter()
-            .map(|r| to_slint_row(r, &st.selected))
+            .map(|v| to_slint_row_v(v, &st))
             .collect();
         for (pos, row) in rebuilt.into_iter().enumerate() {
             st.rows_model.set_row_data(pos, row);
@@ -859,6 +884,32 @@ fn to_slint_row(r: &RowData, selected: &HashSet<u64>) -> ResultRow {
         title_plain: r.title_plain.clone().into(),
         meta: r.meta.clone().into(),
         provider: r.provider.clone().into(),
+        // 单行（不合并）没有徽章
+        sources_label: "".into(),
+        seeds: r.seeds,
+        leechers: r.leechers,
+        action_label: r.action.label().into(),
+    }
+}
+
+/// `ViewRow`（合并后的视图）→ `.slint` 的 `ResultRow`。
+///
+/// 组头用的是 **leader**（组内做种最多的那条）的标题/大小/磁力 —— 这是
+/// `ui_model::view_rows` 定下的规则，这里只负责搬运。
+fn to_slint_row_v(v: &ViewRow, st: &UiState) -> ResultRow {
+    let r = &st.app.rows[v.leader];
+    ResultRow {
+        idx: r.idx,
+        selected: st.selected.contains(&r.key),
+        title_markup: markup_to_styled(&r.title_markup),
+        title_plain: r.title_plain.clone().into(),
+        meta: r.meta.clone().into(),
+        provider: r.provider.clone().into(),
+        sources_label: if v.count() > 1 {
+            format!("{} 个来源", v.count()).into()
+        } else {
+            "".into()
+        },
         seeds: r.seeds,
         leechers: r.leechers,
         action_label: r.action.label().into(),
@@ -1010,9 +1061,9 @@ fn to_slint_chip_row(c: &crate::ui_model::Chip) -> Chip {
 fn rebuild_rows_model(ui: &AppWindow, st: &mut UiState) {
     let view: Vec<ResultRow> = st
         .app
-        .view()
+        .view_rows()
         .iter()
-        .map(|r| to_slint_row(r, &st.selected))
+        .map(|v| to_slint_row_v(v, &st))
         .collect();
     st.rows_model = Rc::new(VecModel::from(view));
     ui.set_rows(ModelRc::from(st.rows_model.clone()));
@@ -1036,7 +1087,7 @@ fn sync_small(ui: &AppWindow, st: &UiState) {
     let total = match ui.get_mode() {
         1 => st.video_items.len(),
         2 => st.pan_items.len(),
-        _ => st.app.view().len(),
+        _ => st.app.view_rows().len(),
     };
     ui.set_total(total as i32);
     // 非 BT 模式下 BT 的 chips/分页不该覆盖当前模式的状态。
@@ -1226,8 +1277,14 @@ fn start_search(ui: &AppWindow, query: String, page: u32) {
                         // ⚠️ 这条依赖"模型 == 权威 rows"这个不变式：排序/分类 chip 在
                         // `searching` 时是灰的（见 `.slint`），搜索中没人能把模型重排成
                         // `view()`（那样长度就对不上，`skip` 会推开重复行）。
-                        for r in st.app.rows.iter().skip(st.rows_model.row_count()) {
-                            st.rows_model.push(to_slint_row(r, &st.selected));
+                        // 合并模式下行数 ≠ 权威 rows 长度（多站合一行），
+                        // 增量 push 的前提不成立 ⇒ 整块重建（此时列表本来就在变，滚动无意义）
+                        if st.app.merge == MergeMode::Off {
+                            for r in st.app.rows.iter().skip(st.rows_model.row_count()) {
+                                st.rows_model.push(to_slint_row(r, &st.selected));
+                            }
+                        } else {
+                            rebuild_rows_model(&ui, &mut st);
                         }
                         st.status = st.app.summary(true);
                         sync_small(&ui, &st);
@@ -3063,6 +3120,8 @@ fn wire(ui: &AppWindow) {
             st.concurrency = prefs.concurrency.clamp(1, 32);
             bt_providers::aggregate::set_max_concurrent(st.concurrency);
             ui.set_concurrency(st.concurrency as i32);
+            st.app.merge = MergeMode::parse(&prefs.merge).unwrap_or(MergeMode::Off);
+            ui.set_merge_mode(st.app.merge.id().into());
             st.sub_subhd = prefs.sub_subhd;
             st.sub_assrt = prefs.sub_assrt;
             st.sub_zimuku = prefs.sub_zimuku;
@@ -3127,6 +3186,14 @@ fn wire(ui: &AppWindow) {
     }
     {
         let weak = ui.as_weak();
+        ui.on_pick_merge_mode(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                pick_merge_mode(&ui, id.to_string());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
         ui.on_open_video_detail(move |idx| {
             if let Some(ui) = weak.upgrade() {
                 open_video_detail(&ui, idx);
@@ -3168,7 +3235,7 @@ fn wire(ui: &AppWindow) {
                     let n = match mode {
                         1 => st.video_items.len(),
                         2 => st.pan_items.len(),
-                        _ => st.app.view().len(),
+                        _ => st.app.view_rows().len(),
                     };
                     ui.set_total(n as i32);
                     let text = match mode {
