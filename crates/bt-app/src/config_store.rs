@@ -156,6 +156,77 @@ pub fn pansou_path() -> Option<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
+// 界面偏好（`ui.json`，2026-12-03）
+// ---------------------------------------------------------------------------
+
+/// 界面偏好的落盘形状。
+///
+/// 🔴 **每个字段的默认值都等于「加这些选项之前的行为」** —— 没有这个文件、或者旧文件缺字段，
+/// 用户看到的界面必须和以前**一模一样**（Mocha · 列表缩略图 · 高亮开 · 做种降序）。
+/// 选项是加法，不是改默认。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredUi {
+    /// 0 = Mocha（暗色）/ 1 = Latte（亮色）
+    #[serde(default)]
+    pub theme_mode: i32,
+    /// 0 = 列表缩略图 / 1 = 详情大图 / 2 = 关闭
+    #[serde(default)]
+    pub poster_mode: i32,
+    /// 关键词高亮（默认开 = 加开关之前的行为）
+    #[serde(default = "yes")]
+    pub highlight: bool,
+    /// 排序键（`SortKey::id()` 的值），默认 `seeds`
+    #[serde(default = "default_sort")]
+    pub sort: String,
+    /// 排序方向：`false` = 降序（默认，现状）
+    #[serde(default)]
+    pub sort_asc: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_sort() -> String {
+    "seeds".to_string()
+}
+
+impl Default for StoredUi {
+    fn default() -> Self {
+        Self {
+            theme_mode: 0,
+            poster_mode: 0,
+            highlight: true,
+            sort: default_sort(),
+            sort_asc: false,
+        }
+    }
+}
+
+/// `%APPDATA%\bt-search\ui.json`。
+pub fn ui_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("ui.json"))
+}
+
+/// 读界面偏好。**任何一步失败都回落到默认值** —— 与其它配置文件同一口径，绝不 panic。
+pub fn load_ui() -> StoredUi {
+    let Some(text) = ui_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return StoredUi::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// 保存界面偏好。失败返回人话，**不致命**（丢了只是下次回默认）。
+pub fn save_ui(prefs: &StoredUi) -> Result<(), String> {
+    let path = ui_path().ok_or_else(|| "取不到 %APPDATA%，界面偏好没保存".to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+    }
+    let text = serde_json::to_string_pretty(prefs).map_err(|e| format!("序列化失败：{e}"))?;
+    write_atomic(&path, &text).map_err(|e| format!("写入失败：{e}"))
+}
+
+// ---------------------------------------------------------------------------
 // PanSou 多实例（2026-10-27）
 // ---------------------------------------------------------------------------
 

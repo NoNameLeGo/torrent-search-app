@@ -323,8 +323,12 @@ struct UiState {
     /// Video 模式的模型与权威数据。与 BT 的 rows 完全分开 —— 两种行不能互相替换。
     video_model: Rc<VecModel<VideoRow>>,
     video_items: Vec<video::VideoItem>,
-    /// 封面图模式：0 列表缩略图 / 1 详情大图 / 2 关闭（设置里切，会话内有效）
+    /// 封面图模式：0 列表缩略图 / 1 详情大图 / 2 关闭
     poster_mode: u8,
+    /// 主题：0 Mocha / 1 Latte（落盘在 ui.json）
+    theme_mode: i32,
+    /// 关键词高亮开关（落盘；默认开）
+    highlight: bool,
     /// Video 搜索的代数围栏（与 [`Self::search_gen`] 同一套理由）。
     video_gen: u64,
     /// Pan 模式（网盘）：独立的模型 + 权威数据 + 代数围栏。
@@ -391,6 +395,8 @@ thread_local! {
         video_model: Rc::new(VecModel::from(Vec::new())),
         video_items: Vec::new(),
         poster_mode: 0,
+        theme_mode: 0,
+        highlight: true,
         video_gen: 0,
         pan_model: Rc::new(VecModel::from(Vec::new())),
         pan_items: Vec::new(),
@@ -426,6 +432,18 @@ fn tone_color(ui: &AppWindow, tone: Tone) -> slint::Color {
         Tone::Err => t.get_err(),
         Tone::Dim => t.get_sub(),
     }
+}
+
+/// 把界面偏好落盘（失败静默 —— 偏好丢了只是下次回默认，不该打扰用户）。
+fn save_ui_prefs(st: &UiState) {
+    let prefs = config_store::StoredUi {
+        theme_mode: st.theme_mode,
+        poster_mode: st.poster_mode as i32,
+        highlight: st.highlight,
+        sort: st.app.sort.id().to_string(),
+        sort_asc: st.app.sort_asc,
+    };
+    let _ = config_store::save_ui(&prefs);
 }
 
 /// 两套色表（Catppuccin Mocha / Latte）—— 取值来源是 `.slint` 的 `Theme` 默认值 + 这里。
@@ -473,6 +491,7 @@ fn apply_theme(ui: &AppWindow, mode: i32) {
     t.set_bg(c(p[19]));
     t.set_card(c(p[20]));
     ui.set_theme_mode(mode);
+    STATE.with(|s| s.borrow_mut().theme_mode = mode);
 }
 
 /// 切主题（Mocha ⇄ Latte）。**在 UI 线程调用**。
@@ -509,7 +528,11 @@ fn toggle_theme(ui: &AppWindow) {
         ui.set_status_text(st.status.clone().into());
     });
     // chips / 站点开关 / 统计卡的文字颜色都取自 Theme ⇒ 重新灌一遍
-    STATE.with(|s| sync_small(ui, &s.borrow()));
+    STATE.with(|s| {
+        let st = s.borrow();
+        sync_small(ui, &st);
+        save_ui_prefs(&st);
+    });
 }
 
 thread_local! {
@@ -597,6 +620,36 @@ fn spawn_poster(weak: slint::Weak<AppWindow>, gen: u64, url: String, target: Pos
     });
 }
 
+/// 设置里开关「关键词高亮」。默认**开**（= 加这个开关之前的行为）。
+///
+/// 高亮是烘进 markup 的 ⇒ 关/开都要**就地**重算所有行（同切主题的那条路）。
+fn pick_highlight(ui: &AppWindow, on: bool) {
+    let accent = accent_hex(ui);
+    ui.set_highlight(on);
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.highlight = on;
+        let query = if on { st.query.clone() } else { String::new() };
+        st.app.rehighlight(&query, &accent);
+        let rebuilt: Vec<ResultRow> = st
+            .app
+            .view()
+            .iter()
+            .map(|r| to_slint_row(r, &st.selected))
+            .collect();
+        for (pos, row) in rebuilt.into_iter().enumerate() {
+            st.rows_model.set_row_data(pos, row);
+        }
+        st.status = if on {
+            "关键词高亮：开".to_string()
+        } else {
+            "关键词高亮：关".to_string()
+        };
+        ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
+    });
+}
+
 /// 视频行的「详情」：填面板 + 拉大图。**在 UI 线程调用**。
 fn open_video_detail(ui: &AppWindow, idx: i32) {
     let (item, gen, mode) = STATE.with(|s| {
@@ -645,6 +698,7 @@ fn pick_poster_mode(ui: &AppWindow, mode: i32) {
             _ => "封面图：已关闭".to_string(),
         };
         ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
     });
 }
 
@@ -1082,7 +1136,9 @@ fn start_search(ui: &AppWindow, query: String, page: u32) {
                         if st.search_gen != my_gen {
                             return;
                         }
-                        st.app.apply_report(&report, &q, &accent);
+                        // 高亮关掉时传空关键词 ⇒ 只做转义，不注入 <font>
+                        let markup_q = if st.highlight { q.as_str() } else { "" };
+                        st.app.apply_report(&report, &markup_q, &accent);
                         // 增量 push：保住用户的滚动位置。
                         // ⚠️ 这条依赖"模型 == 权威 rows"这个不变式：排序/分类 chip 在
                         // `searching` 时是灰的（见 `.slint`），搜索中没人能把模型重排成
@@ -1196,6 +1252,7 @@ fn pick_sort(ui: &AppWindow, id: String) {
         st.app.pick_sort(key, &q);
         rebuild_rows_model(ui, &mut st);
         sync_small(ui, &st);
+        save_ui_prefs(&st);
     });
 }
 
@@ -2905,6 +2962,24 @@ fn wire(ui: &AppWindow) {
 
     ui.set_downloader_status("未配置（点「探测」或手填地址后「保存」）".into());
 
+    // 恢复上次的界面偏好（没有文件 / 旧文件 ⇒ 全是「现状默认」：
+    // Mocha · 列表缩略图 · 高亮开 · 做种降序）
+    {
+        let prefs = config_store::load_ui();
+        apply_theme(ui, prefs.theme_mode.clamp(0, 1));
+        let poster_mode = prefs.poster_mode.clamp(0, 2);
+        ui.set_poster_mode(poster_mode);
+        ui.set_highlight(prefs.highlight);
+        STATE.with(|s| {
+            let mut st = s.borrow_mut();
+            st.poster_mode = poster_mode as u8;
+            st.highlight = prefs.highlight;
+            if let Some(k) = SortKey::parse(&prefs.sort) {
+                st.app.sort = k;
+                st.app.sort_asc = prefs.sort_asc;
+            }
+        });
+    }
     // 主题切换（Mocha ⇄ Latte）：换色 + 重算高亮，见 `toggle_theme`
     {
         let weak = ui.as_weak();
@@ -2920,6 +2995,14 @@ fn wire(ui: &AppWindow) {
         ui.on_pick_poster_mode(move |m| {
             if let Some(ui) = weak.upgrade() {
                 pick_poster_mode(&ui, m);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_highlight(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                pick_highlight(&ui, on);
             }
         });
     }
