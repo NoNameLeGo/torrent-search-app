@@ -423,6 +423,8 @@ pub struct AppState {
     pub sort_asc: bool,
     /// 分类筛选。`None` = 全部
     pub category: Option<String>,
+    /// 跨站合并方式（默认 C = 合并 + 可展开，用户拍板改的默认）
+    pub merge: MergeMode,
     /// #2 这次搜索里**连上了但返回 0 条**的家数。
     ///
     /// ⚠️ 为什么要单独记：`ChipData` 只有 `tone`（`Ok`/`Err`/`Dim`），
@@ -450,6 +452,56 @@ pub struct AppState {
     /// 发号器（见 [`RowData::key`]）。只增不减 —— **不随 `begin_search` 归零**，
     /// 否则上一轮迟到的异步写回可能命中新搜索里的同号行。
     next_key: u64,
+}
+
+/// 跨站合并方式（2026-12-03）。
+///
+/// ⚠️ 默认是 `Expandable`（C）—— 这是用户明确拍的，**不是**「默认=现状」的例外搞错了：
+/// 其余所有开关都保持默认 = 老行为，只有这一个是有意改默认。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MergeMode {
+    /// A：一站一行（原来的样子）
+    Off,
+    /// B：同 infoHash 合成一行 + 来源数
+    Merged,
+    /// C：同 B，但能展开看每一家
+    #[default]
+    Expandable,
+}
+
+impl MergeMode {
+    pub fn id(self) -> &'static str {
+        match self {
+            MergeMode::Off => "off",
+            MergeMode::Merged => "merged",
+            MergeMode::Expandable => "expandable",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(MergeMode::Off),
+            "merged" => Some(MergeMode::Merged),
+            "expandable" => Some(MergeMode::Expandable),
+            _ => None,
+        }
+    }
+}
+
+/// 一条**视图行**：合并后可能是「一组」，不合并 / 没有 infoHash 时就是「一条」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewRow {
+    /// 组里**做种最多**的那条在 `AppState::rows` 里的下标 —— 标题 / 大小 / 磁力都取它。
+    pub leader: usize,
+    /// 组里所有条目的下标（含 leader），按做种降序排列；不合并时长度恒为 1。
+    pub sources: Vec<usize>,
+}
+
+impl ViewRow {
+    /// 这一组里有几条来源（UI 上显示「N 个来源」）。
+    pub fn count(&self) -> usize {
+        self.sources.len()
+    }
 }
 
 impl AppState {
@@ -580,6 +632,72 @@ impl AppState {
                 Some(c) => r.category.as_deref() == Some(c.as_str()),
             })
             .collect()
+    }
+
+    /// 当前**视图行**（合并 + 分类筛选后的结果）。
+    ///
+    /// 规则（三条，都有单测钉着）：
+    /// 1. `merge == Off` ⇒ 一行一组，顺序与原列表一致（老行为）；
+    /// 2. 否则**只有 infoHash 相同**的才算同一资源（没有 hash 的行永远是单独的组 ——
+    ///    那些站的磁力要惰性解析，拿不到 hash 就没法判断是不是同一个东西）；
+    /// 3. 组内按做种降序，**做种最多的那条当 leader**（标题 / 大小 / 磁力都取它）。
+    pub fn view_rows(&self) -> Vec<ViewRow> {
+        let visible: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| match &self.category {
+                None => true,
+                Some(c) => r.category.as_deref() == Some(c.as_str()),
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        if self.merge == MergeMode::Off {
+            return visible
+                .into_iter()
+                .map(|i| ViewRow {
+                    leader: i,
+                    sources: vec![i],
+                })
+                .collect();
+        }
+
+        let mut out: Vec<ViewRow> = Vec::new();
+        // infoHash → 它落在 out 里的哪个组
+        let mut groups: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+        for i in visible {
+            let hash = self.rows[i]
+                .info_hash
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .map(|h| h.to_ascii_lowercase());
+
+            match hash.and_then(|h| groups.get(&h).copied()) {
+                Some(g) => out[g].sources.push(i),
+                None => {
+                    if let Some(h) = hash {
+                        groups.insert(h, out.len());
+                    }
+                    out.push(ViewRow {
+                        leader: i,
+                        sources: vec![i],
+                    });
+                }
+            }
+        }
+
+        // 组内按做种降序重排，并重新选 leader（第一次出现的位置不变 —— 列表顺序稳定）
+        for g in &mut out {
+            g.sources
+                .sort_by(|a, b| self.rows[*b].seeds.cmp(&self.rows[*a].seeds));
+            if let Some(&first) = g.sources.first() {
+                g.leader = first;
+            }
+        }
+        out
     }
 
     /// 排序按钮的文案：选中的那个带方向箭头（`↓` 降序 / `↑` 升序）。
@@ -1224,6 +1342,59 @@ mod tests {
         st.rehighlight("ubuntu", "#bbbbbb");
         assert!(st.rows[0].title_markup.contains("#bbbbbb"));
         assert!(!st.rows[0].title_markup.contains("#aaaaaa"));
+    }
+
+    #[test]
+    fn view_rows_merges_same_infohash_and_picks_the_seediest_as_leader() {
+        let mut st = AppState::new();
+        st.merge = MergeMode::Merged;
+        let mut a = row_at(0, "x 2160p", 10, None, None);
+        a.info_hash = Some("AAA".to_string());
+        let mut b = row_at(1, "x 2160p (nyaa)", 99, None, None);
+        // 大小写不同也算同一资源
+        b.info_hash = Some("aaa".to_string());
+        let mut c = row_at(2, "别的片", 5, None, None);
+        c.info_hash = Some("BBB".to_string());
+        st.rows = vec![a, b, c];
+
+        let v = st.view_rows();
+        assert_eq!(v.len(), 2, "两个 hash ⇒ 两组");
+        assert_eq!(v[0].count(), 2);
+        // leader = 做种最多的那条（下标 1，做种 99）
+        assert_eq!(v[0].leader, 1);
+        assert_eq!(v[0].sources, vec![1, 0]);
+        assert_eq!(v[1].leader, 2);
+    }
+
+    #[test]
+    fn view_rows_keeps_rows_without_infohash_separate() {
+        let mut st = AppState::new();
+        st.merge = MergeMode::Expandable;
+        let mut a = row_at(0, "无 hash A", 3, None, None);
+        a.info_hash = None;
+        let mut b = row_at(1, "空白 hash B", 4, None, None);
+        b.info_hash = Some("   ".to_string());
+        st.rows = vec![a, b];
+
+        let v = st.view_rows();
+        assert_eq!(v.len(), 2, "没有 hash 的行不能合并");
+        assert!(v.iter().all(|g| g.count() == 1));
+    }
+
+    #[test]
+    fn merge_off_is_exactly_the_old_view() {
+        let mut st = AppState::new();
+        st.merge = MergeMode::Off;
+        let mut a = row_at(0, "同 hash 1", 10, None, None);
+        a.info_hash = Some("AAA".to_string());
+        let mut b = row_at(1, "同 hash 2", 20, None, None);
+        b.info_hash = Some("AAA".to_string());
+        st.rows = vec![a, b];
+
+        let v = st.view_rows();
+        assert_eq!(v.len(), 2, "不合并 ⇒ 一行一组");
+        assert_eq!(v[0].leader, 0);
+        assert_eq!(v[1].leader, 1);
     }
 
     fn row_at(idx: i32, name: &str, seeds: i32, size: Option<i64>, cat: Option<&str>) -> RowData {
