@@ -512,13 +512,36 @@ fn toggle_theme(ui: &AppWindow) {
     STATE.with(|s| sync_small(ui, &s.borrow()));
 }
 
-/// 封面图的内存缓存（key = URL）。**只在本次会话有效** —— 不落盘是有意的，
-/// 见 docs/UI-SPEC.md §5.1：落盘要额外管目录 / 过期 / 清理，换不来什么。
-fn poster_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, slint::Image>> {
+thread_local! {
+    /// 已解码的封面（key = URL）。**只活在 UI 线程** —— `slint::Image` 不是 `Send`
+    /// （首轮 CI 就撞在这：`*mut ()` cannot be sent between threads）。
+    /// 不落盘是有意的，见 docs/UI-SPEC.md §5.1。
+    static POSTER_CACHE: std::cell::RefCell<std::collections::HashMap<String, slint::Image>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// 原始字节缓存（key = URL）。**可以跨线程**（`Vec<u8>` 是 `Send`），
+/// 免得切档 / 重开详情时把同一张图再下一遍。
+fn poster_bytes() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, slint::Image>>,
+        std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+/// 缓存里已有的图（**UI 线程**）。
+fn cached_poster(url: &str) -> Option<slint::Image> {
+    POSTER_CACHE.with(|c| c.borrow().get(url).cloned())
+}
+
+/// 字节 → 图（带缓存）。**UI 线程**：`Image` 不能跨线程搬。
+fn decode_poster(url: &str, bytes: &[u8]) -> Option<slint::Image> {
+    if let Some(img) = cached_poster(url) {
+        return Some(img);
+    }
+    let img = slint::Image::load_from_data(bytes, None).ok()?;
+    POSTER_CACHE.with(|c| c.borrow_mut().insert(url.to_string(), img.clone()));
+    Some(img)
 }
 
 /// 一张封面要灌到哪儿。
@@ -530,32 +553,31 @@ enum PosterTarget {
     Detail,
 }
 
-/// 后台拉一张封面 → 解码成 `slint::Image` → 回 UI 线程灌进去。
+/// 后台**只下载字节**，解码与写模型都在 UI 线程（`Image` 不是 `Send`）。
 ///
 /// 失败**静默**：图缺失只是没图，不该在状态栏刷错误。
-/// 解码走 `Image::load_from_data`（不落盘、不自己解 PNG/JPEG），见 UI-SPEC §5.1。
 fn spawn_poster(weak: slint::Weak<AppWindow>, gen: u64, url: String, target: PosterTarget) {
     spawn(async move {
-        let cached = poster_cache()
+        let cached = poster_bytes()
             .lock()
             .ok()
             .and_then(|m| m.get(&url).cloned());
-        let image = match cached {
-            Some(img) => img,
+        let bytes = match cached {
+            Some(b) => b,
             None => {
                 let res = http().get_bytes(&url, None).await;
-                let Some(bytes) = res.bytes else { return };
-                let Ok(img) = slint::Image::load_from_data(&bytes, None) else {
-                    return;
-                };
-                if let Ok(mut m) = poster_cache().lock() {
-                    m.insert(url.clone(), img.clone());
+                let Some(b) = res.bytes else { return };
+                if let Ok(mut m) = poster_bytes().lock() {
+                    m.insert(url.clone(), b.clone());
                 }
-                img
+                b
             }
         };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
+            let Some(image) = decode_poster(&url, &bytes) else {
+                return;
+            };
             match target {
                 PosterTarget::Row(idx) => STATE.with(|s| {
                     let mut st = s.borrow_mut();
