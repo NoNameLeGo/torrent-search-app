@@ -675,7 +675,9 @@ impl AppState {
                 .filter(|h| !h.is_empty())
                 .map(|h| h.to_ascii_lowercase());
 
-            match hash.and_then(|h| groups.get(&h).copied()) {
+            // 先借再 match：`hash` 是 Option<String>，直接 and_then 会把它 move 走
+            let group = hash.as_ref().and_then(|h| groups.get(h).copied());
+            match group {
                 Some(g) => out[g].sources.push(i),
                 None => {
                     if let Some(h) = hash {
