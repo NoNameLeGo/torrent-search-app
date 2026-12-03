@@ -152,7 +152,7 @@
 |---|---|---|---|
 | ③ ✅ | **Cardigann 补 filter**：`dateparse` / `timeparse` / `reltime`（日期不再留原文）+ `andmatch` + `tolower`/`toupper` + `trimprefix`/`trimsuffix` + `urldecode`/`htmldecode`/`htmlencode` + **行级** `andmatch`/`sort`/`limit` | `crates/bt-providers/src/cardigann.rs`（`FIELD_FILTERS` / `ROW_FILTERS` / `apply_filters` / `parse_rows`） | 单测：布局串 → `YYYY-MM-DD HH:MM:SS`；行级 `sort`/`limit` 真生效；手写规则不再误拒 `dateparse` |
 | ④ | **公共索引器接线**：Cardigann 目录定义接进磁力模式的聚合层 | `bt-app`（registry 装配 + 设置开关） | 先答 `docs/DATA-SOURCES.md` §6 那三个问题（清单缓存 / 存活体检 / 与手写 provider 去重），再动手 |
-| ⑤ 🟡 | **UI 设计稿剩两项**（主题切换 2026-12-03 已完成，还差封面图）：详情面板封面图（只做影视/网盘行，`poster` 另开字段、**不动** `TorrentResult`）+ Mocha/Latte 主题切换（两步：色表可切 → 切主题就地重建高亮） | `ui/app.slint` / `ui_model.rs` / `main.rs` | `--selftest` 仍 12/12；出包真机看封面不抖行高、切主题不丢滚动位置 |
+| ⑤ 🟡 | **UI 设计稿剩两项**（主题切换 2026-12-03 已完成；封面图的**数据层**也已加 `VideoItem.poster`，只差渲染 —— 要决定加不加 `image` 依赖）：详情面板封面图（只做影视/网盘行，`poster` 另开字段、**不动** `TorrentResult`）+ Mocha/Latte 主题切换（两步：色表可切 → 切主题就地重建高亮） | `ui/app.slint` / `ui_model.rs` / `main.rs` | `--selftest` 仍 12/12；出包真机看封面不抖行高、切主题不丢滚动位置 |
 | ⑥ | **零碎**：`demo` 引擎（`ProviderInfo.demo` 现在恒 `false`）、单域名 provider 补镜像（**先验可达再加**，否则每搜白等 10s）、首次启动 1.1–1.6s | `bt-providers`（registry / 新 `demo.rs`） | `demo` 进 registry 后能被 `--selftest` 用上；镜像只加实测可达的 |
 
 ⚠️ **③ 是 ④ 的前置**：目录站点的日期如果还是原始文本，接进聚合层之后「按日期排序」就是假的。

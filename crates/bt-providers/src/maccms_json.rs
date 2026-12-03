@@ -104,6 +104,30 @@ pub fn detail_url_for(api: &str, vod_id: &str) -> Option<String> {
     Some(format!("{root}/index.php/vod/detail/id/{id}.html"))
 }
 
+/// `vod_pic` → 绝对 URL。空串 / 相对路径但推不出主机 ⇒ `None`（不猜）。
+fn pic_url(api: &str, raw: &str) -> Option<String> {
+    let p = raw.trim();
+    if p.is_empty() {
+        return None;
+    }
+    if p.starts_with("https://") || p.starts_with("http://") {
+        return Some(p.to_string());
+    }
+    let scheme_end = api.find("://")? + 3;
+    let host_end = api[scheme_end..]
+        .find('/')
+        .map_or(api.len(), |i| scheme_end + i);
+    if host_end <= scheme_end {
+        return None;
+    }
+    let root = &api[..host_end];
+    if p.starts_with('/') {
+        Some(format!("{root}{p}"))
+    } else {
+        Some(format!("{root}/{p}"))
+    }
+}
+
 /// 解析一次接口响应（**纯函数**，不打网 —— 单测直接喂字符串）。
 ///
 /// `site_id` 会写进每条 [`VideoItem::provider`]，与 BT provider 的口径一致。
@@ -158,6 +182,11 @@ pub fn parse(api: &str, site_id: &str, body: &str) -> Result<ParsedList, String>
                 .or_else(|| it.get("vod_type_name"))
                 .map(as_text)
                 .filter(|s| !s.is_empty()),
+            // 封面：`vod_pic` 多数站给绝对地址，少数给相对路径 ⇒ 按 api 主机补全
+            poster: it
+                .get("vod_pic")
+                .map(as_text)
+                .and_then(|p| pic_url(api, &p)),
         });
     }
 
@@ -286,6 +315,32 @@ mod tests {
 
         assert_eq!(parsed.page_count, Some(5));
         assert_eq!(parsed.total, Some(100));
+    }
+
+    #[test]
+    fn poster_comes_from_vod_pic_and_relative_paths_get_the_host() {
+        let body = r#"{
+            "code": 1,
+            "list": [
+                {"vod_id": 1, "vod_name": "绝对地址", "vod_pic": "https://img.example.com/a.jpg"},
+                {"vod_id": 2, "vod_name": "相对路径", "vod_pic": "/upload/b.jpg"},
+                {"vod_id": 3, "vod_name": "无海报"},
+                {"vod_id": 4, "vod_name": "空串", "vod_pic": "   "}
+            ]
+        }"#;
+        let parsed = parse(API, "tvbox:demo", body).unwrap();
+        assert_eq!(parsed.items.len(), 4);
+        assert_eq!(
+            parsed.items[0].poster.as_deref(),
+            Some("https://img.example.com/a.jpg")
+        );
+        // 相对路径按 api 的主机补全（不是按详情页路径）
+        assert_eq!(
+            parsed.items[1].poster.as_deref(),
+            Some("https://www.example.com/upload/b.jpg")
+        );
+        assert_eq!(parsed.items[2].poster, None);
+        assert_eq!(parsed.items[3].poster, None);
     }
 
     #[test]

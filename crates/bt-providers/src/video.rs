@@ -47,6 +47,11 @@ pub struct VideoItem {
     pub year: Option<String>,
     /// 分类（可选；同上）。
     pub category: Option<String>,
+    /// 封面图**绝对 URL**（可选）。2026-12-03 加：屏 03 详情面板要海报。
+    ///
+    /// ⚠️ 只有「拿得到」时才填 —— 拿不到就是 `None`（UI 显示占位方框），
+    /// **不要**用站点 logo 之类的东西凑，那会让人以为那是片子封面。
+    pub poster: Option<String>,
 }
 
 /// Video 模式的搜索结果。字段名对齐 [`crate::SearchOutcome`]。
@@ -218,12 +223,24 @@ pub async fn search_at(
             continue;
         }
 
+        // 海报：卡片里的 <img src>（「追影」那种缩略图直接包在锚里）。
+        // `data-src` 是懒加载站点的兜底写法。
+        let poster = dom
+            .find(a, "img")
+            .into_iter()
+            .next()
+            .and_then(|img| attr(img, "src").or_else(|| attr(img, "data-src")))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| absolute_url(base, &s));
+
         results.push(VideoItem {
             title,
             detail_url,
             provider: site.id.to_string(),
             year: None,
             category: None,
+            poster,
         });
     }
 

@@ -94,6 +94,15 @@
 3. 这样 M6 差分门（只比 BT 的 15 个字段）**完全不受影响** —— 这是把「大改」拆成「不动门」的关键。
 4. 还需要一次真机确认：封面异步加载会造成行高抖动（Slint 里图片加载完不会自动重排时尤其明显），得先定占位尺寸。
 
+**数据层已先行（2026-12-03）**：`VideoItem.poster: Option<String>` 已加，
+JSON 源解析 `vod_pic`（相对路径按 api 主机补全）、HTML 源解析卡片里的 `<img src>`（含 `data-src` 兜底），
+都归一成**绝对 URL**；拿不到就是 `None`（不拿站点 logo 凑）。有单测钉着。
+
+**渲染还差一步，且要先拍一个依赖**：Slint 吃不了 http URL —— 要么加 `image` crate 解码后
+`Image::from_rgba8`，要么落临时文件走 `Image::load_from_path`。`arboard` 当初特意关掉
+`image-data` 特性就是为了不拉 image / tiff 那一串包，所以这是个**体积决策**，
+要单独拍板并跑一轮 `lockfile.yml` 重生成 `Cargo.lock`。
+
 ### 5.2 主题切换 Mocha / Latte
 
 - **为什么没做**：高亮色烘进 markdown markup（`highlight.rs:15`），换主题必须**整体重建**所有行的`title_markup`；而且 Latte（浅色）整套色表 + 对比度要重新定，属于设计工作量，不只是加个开关。
