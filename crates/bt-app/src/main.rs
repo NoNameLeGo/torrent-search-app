@@ -323,6 +323,8 @@ struct UiState {
     /// Video 模式的模型与权威数据。与 BT 的 rows 完全分开 —— 两种行不能互相替换。
     video_model: Rc<VecModel<VideoRow>>,
     video_items: Vec<video::VideoItem>,
+    /// 封面图模式：0 列表缩略图 / 1 详情大图 / 2 关闭（设置里切，会话内有效）
+    poster_mode: u8,
     /// Video 搜索的代数围栏（与 [`Self::search_gen`] 同一套理由）。
     video_gen: u64,
     /// Pan 模式（网盘）：独立的模型 + 权威数据 + 代数围栏。
@@ -388,6 +390,7 @@ thread_local! {
         rows_model: Rc::new(VecModel::from(Vec::new())),
         video_model: Rc::new(VecModel::from(Vec::new())),
         video_items: Vec::new(),
+        poster_mode: 0,
         video_gen: 0,
         pan_model: Rc::new(VecModel::from(Vec::new())),
         pan_items: Vec::new(),
@@ -509,6 +512,120 @@ fn toggle_theme(ui: &AppWindow) {
     STATE.with(|s| sync_small(ui, &s.borrow()));
 }
 
+/// 封面图的内存缓存（key = URL）。**只在本次会话有效** —— 不落盘是有意的，
+/// 见 docs/UI-SPEC.md §5.1：落盘要额外管目录 / 过期 / 清理，换不来什么。
+fn poster_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, slint::Image>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, slint::Image>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// 一张封面要灌到哪儿。
+#[derive(Clone, Copy)]
+enum PosterTarget {
+    /// 视频列表第 idx 行
+    Row(i32),
+    /// 视频「详情大图」面板
+    Detail,
+}
+
+/// 后台拉一张封面 → 解码成 `slint::Image` → 回 UI 线程灌进去。
+///
+/// 失败**静默**：图缺失只是没图，不该在状态栏刷错误。
+/// 解码走 `Image::load_from_data`（不落盘、不自己解 PNG/JPEG），见 UI-SPEC §5.1。
+fn spawn_poster(weak: slint::Weak<AppWindow>, gen: u64, url: String, target: PosterTarget) {
+    spawn(async move {
+        let cached = poster_cache()
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&url).cloned());
+        let image = match cached {
+            Some(img) => img,
+            None => {
+                let res = http().get_bytes(&url, None).await;
+                let Some(bytes) = res.bytes else { return };
+                let Ok(img) = slint::Image::load_from_data(&bytes, None) else {
+                    return;
+                };
+                if let Ok(mut m) = poster_cache().lock() {
+                    m.insert(url.clone(), img.clone());
+                }
+                img
+            }
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match target {
+                PosterTarget::Row(idx) => STATE.with(|s| {
+                    let mut st = s.borrow_mut();
+                    // 代数围栏：上一轮的图不能写进新列表
+                    if st.video_gen != gen {
+                        return;
+                    }
+                    let pos = idx as usize;
+                    if let Some(mut row) = st.video_model.row_data(pos) {
+                        row.poster = image;
+                        st.video_model.set_row_data(pos, row);
+                    }
+                }),
+                PosterTarget::Detail => ui.set_vdetail_poster(image),
+            }
+        });
+    });
+}
+
+/// 视频行的「详情」：填面板 + 拉大图。**在 UI 线程调用**。
+fn open_video_detail(ui: &AppWindow, idx: i32) {
+    let (item, gen, mode) = STATE.with(|s| {
+        let st = s.borrow();
+        (
+            st.video_items.get(idx as usize).cloned(),
+            st.video_gen,
+            st.poster_mode,
+        )
+    });
+    let Some(item) = item else { return };
+
+    // 与 BT 的详情面板互斥（两块都占右栏）
+    close_detail(ui);
+    ui.set_vdetail_idx(idx);
+    ui.set_vdetail_title(item.title.clone().into());
+    ui.set_vdetail_meta(format!("在线影视 · {}", video_site_name(&item.provider)).into());
+    ui.set_vdetail_poster(slint::Image::default());
+    ui.set_vdetail_open(true);
+
+    if mode != 2 {
+        if let Some(url) = item.poster.clone() {
+            spawn_poster(ui.as_weak(), gen, url, PosterTarget::Detail);
+        }
+    }
+}
+
+/// 设置里切「封面图」：0 列表缩略图 / 1 详情大图 / 2 关闭。
+fn pick_poster_mode(ui: &AppWindow, mode: i32) {
+    let mode = mode.clamp(0, 2) as u8;
+    ui.set_poster_mode(mode as i32);
+    let thumb = mode == 0;
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.poster_mode = mode;
+        // 已有行**就地**改 `show-poster`（重建模型会把滚动位置打回顶部）
+        for pos in 0..st.video_model.row_count() {
+            if let Some(mut row) = st.video_model.row_data(pos) {
+                row.show_poster = thumb;
+                st.video_model.set_row_data(pos, row);
+            }
+        }
+        st.status = match mode {
+            0 => "封面图：列表缩略图".to_string(),
+            1 => "封面图：详情大图（点行上的「详情」）".to_string(),
+            _ => "封面图：已关闭".to_string(),
+        };
+        ui.set_status_text(st.status.clone().into());
+    });
+}
+
 /// provider id → 展示名（与 `video::registry()` 的 `name()` 一致）。
 ///
 /// ⚠️ 这里刻意不查 registry：`VideoItem.provider` 是 id，而 UI 每行都要显示名字；
@@ -523,12 +640,15 @@ fn video_site_name(id: &str) -> &'static str {
 }
 
 /// `VideoItem` → `.slint` 的 `VideoRow`。
-fn to_video_row(idx: usize, item: &video::VideoItem) -> VideoRow {
+fn to_video_row(idx: usize, item: &video::VideoItem, show_poster: bool) -> VideoRow {
     VideoRow {
         idx: idx as i32,
         title: item.title.clone().into(),
         meta: "在线影视 · 点击打开原站".to_string().into(),
         provider: video_site_name(&item.provider).to_string().into(),
+        // 图由 `spawn_poster` 在后台填；先给空图，UI 上垫着占位方块
+        poster: slint::Image::default(),
+        show_poster,
     }
 }
 
@@ -1173,14 +1293,28 @@ fn start_video_search(ui: &AppWindow, query: String) {
                 }
 
                 st.video_items = items;
+                let thumb = st.poster_mode == 0;
                 let rows: Vec<VideoRow> = st
                     .video_items
                     .iter()
                     .enumerate()
-                    .map(|(i, it)| to_video_row(i, it))
+                    .map(|(i, it)| to_video_row(i, it, thumb))
                     .collect();
                 st.video_model = Rc::new(VecModel::from(rows));
                 ui.set_video_rows(ModelRc::from(st.video_model.clone()));
+                // 缩略图模式：前 30 张排队（后台拉，UI 线程灌）
+                if thumb {
+                    let plan: Vec<(i32, String)> = st
+                        .video_items
+                        .iter()
+                        .take(30)
+                        .enumerate()
+                        .filter_map(|(i, it)| it.poster.clone().map(|p| (i as i32, p)))
+                        .collect();
+                    for (idx, url) in plan {
+                        spawn_poster(weak.clone(), gen, url, PosterTarget::Row(idx));
+                    }
+                }
                 ui.set_total(st.video_items.len() as i32);
                 ui.set_searching(false);
 
@@ -2749,17 +2883,42 @@ fn wire(ui: &AppWindow) {
 
     ui.set_downloader_status("未配置（点「探测」或手填地址后「保存」）".into());
 
+    // 主题切换（Mocha ⇄ Latte）：换色 + 重算高亮，见 `toggle_theme`
     {
         let weak = ui.as_weak();
-        // 主题切换（Mocha ⇄ Latte）：换色 + 重算高亮，见 `toggle_theme`
-        {
-            let weak = ui.as_weak();
-            ui.on_toggle_theme(move || {
-                if let Some(ui) = weak.upgrade() {
-                    toggle_theme(&ui);
-                }
-            });
-        }
+        ui.on_toggle_theme(move || {
+            if let Some(ui) = weak.upgrade() {
+                toggle_theme(&ui);
+            }
+        });
+    }
+    // 封面图模式（列表缩略图 / 详情大图 / 关闭）+ 视频详情面板
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_poster_mode(move |m| {
+            if let Some(ui) = weak.upgrade() {
+                pick_poster_mode(&ui, m);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_video_detail(move |idx| {
+            if let Some(ui) = weak.upgrade() {
+                open_video_detail(&ui, idx);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_close_video_detail(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_vdetail_open(false);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
         ui.on_search(move |q| {
             if let Some(ui) = weak.upgrade() {
                 match ui.get_mode() {

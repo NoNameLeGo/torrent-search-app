@@ -43,6 +43,10 @@ export struct VideoRow {
     title: string,
     meta: string,
     provider: string,
+    // 封面图。Rust 侧异步填充；拿不到就是空 Image（下面垫着占位方块）
+    poster: image,
+    // 列表缩略图开关（设置里「封面图 = 缩略图」时 true）
+    show-poster: bool,
 }
 
 // 一条网盘搜索结果（Pan 模式）。点击打开网盘链接并复制提取码。
@@ -286,6 +290,8 @@ component ResultCard inherits Rectangle {
 component VideoCard inherits Rectangle {
     in property <VideoRow> item;
     callback open(int);
+    // 打开「详情大图」（设置里封面图 = 大图 时用）
+    callback detail(int);
 
     height: 76px;
     background: transparent;
@@ -298,6 +304,22 @@ component VideoCard inherits Rectangle {
         HorizontalLayout {
             vertical-stretch: 1;
             spacing: 12px;
+
+            // 封面缩略图：固定 44×62 —— 图没到也占位，行高不会跳
+            if item.show-poster : Rectangle {
+                width: 44px;
+                height: 62px;
+                border-radius: 4px;
+                background: Theme.surface0;
+                clip: true;
+
+                Image {
+                    source: item.poster;
+                    image-fit: cover;
+                    width: 100%;
+                    height: 100%;
+                }
+            }
 
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -324,6 +346,14 @@ component VideoCard inherits Rectangle {
                 font-size: 11px;
                 color: Theme.accent;
                 vertical-alignment: center;
+            }
+
+            AppButton {
+                label: "详情";
+                width: 56px;
+                height: 30px;
+                text-size: 11px;
+                clicked => { root.detail(item.idx); }
             }
 
             AppButton {
@@ -575,10 +605,23 @@ export component AppWindow inherits Window {
     // 主题：0 = Mocha（暗色，默认）/ 1 = Latte（亮色）。色表由 Rust 的 `apply_theme` 灌进来，
     // 这里只存当前模式（按钮文案与下次切换的判断都读它）。
     in-out property <int> theme-mode: 0;
+    // 封面图：0 = 列表缩略图 / 1 = 详情大图 / 2 = 关闭（设置里切）
+    in-out property <int> poster-mode: 0;
+    // 视频/网盘的详情大图面板（模式 1）。与 BT 的 detail-* 分开，互不干扰
+    in-out property <bool> vdetail-open: false;
+    in-out property <int> vdetail-idx: -1;
+    in-out property <string> vdetail-title: "";
+    in-out property <string> vdetail-meta: "";
+    in-out property <image> vdetail-poster;
 
     callback search(string);
     // 主题切换（Mocha ⇄ Latte）：换色 + 用新高亮色重算每一行的 markup，全在 Rust 侧。
     callback toggle-theme();
+    // 封面图模式：0 缩略图 / 1 详情大图 / 2 关闭
+    callback pick-poster-mode(int);
+    // 视频行的「详情」（模式 1 的大图面板）
+    callback open-video-detail(int);
+    callback close-video-detail();
     // 磁力 / 视频 两个 tab 的切换；以及 Video 行的「打开网页」。
     callback switch-mode(int);
     callback open-video(int);
@@ -852,6 +895,43 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // ---- 封面图（列表缩略图 / 详情大图 / 关闭）----
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "封面图";
+                        width: 72px;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                    }
+                    AppButton {
+                        label: root.poster-mode == 0 ? "[缩略图]" : "缩略图";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-poster-mode(0); }
+                    }
+                    AppButton {
+                        label: root.poster-mode == 1 ? "[大图]" : "大图";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-poster-mode(1); }
+                    }
+                    AppButton {
+                        label: root.poster-mode == 2 ? "[关闭]" : "关闭";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-poster-mode(2); }
+                    }
+                    Text {
+                        text: "缩略图 = 列表每行一张小图；大图 = 点「详情」看大图；关闭 = 不加载";
+                        font-size: 11px;
+                        color: Theme.dim;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
+
                 HorizontalLayout {
                     spacing: 6px;
                     LineEdit {
@@ -1110,6 +1190,7 @@ export component AppWindow inherits Window {
                         for row in root.video-rows : VideoCard {
                             item: row;
                             open(idx) => { root.open-video(idx); }
+                            detail(idx) => { root.open-video-detail(idx); }
                         }
                     }
 
@@ -1536,6 +1617,84 @@ export component AppWindow inherits Window {
             }
 
             // ---- 屏 03 详情面板：占右栏位置（同一时刻只显示一个）----
+            // 视频/网盘的「详情大图」面板（封面图模式 1）。与 BT 的 detail-* 分开。
+            if root.vdetail-open : Rectangle {
+                width: 460px;
+                background: Theme.mantle;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.surface0;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "详情";
+                            font-size: 10px;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        AppButton {
+                            label: "关闭";
+                            width: 64px;
+                            height: 26px;
+                            text-size: 11px;
+                            clicked => { root.close-video-detail(); }
+                        }
+                    }
+
+                    // 固定 260px：图没到也占住位置，加载完不会把下面顶下去
+                    Rectangle {
+                        height: 260px;
+                        border-radius: 8px;
+                        background: Theme.surface0;
+                        clip: true;
+
+                        Image {
+                            source: root.vdetail-poster;
+                            image-fit: contain;
+                            width: 100%;
+                            height: 100%;
+                        }
+                    }
+
+                    Text {
+                        text: root.vdetail-title;
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: root.vdetail-meta;
+                        font-size: 11px;
+                        color: Theme.sub;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        AppButton {
+                            label: "打开网页";
+                            width: 110px;
+                            height: 30px;
+                            text-size: 12px;
+                            primary: true;
+                            clicked => { root.open-video(root.vdetail-idx); }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+
             if root.detail-open : Rectangle {
                 width: 460px;
                 background: Theme.mantle;
