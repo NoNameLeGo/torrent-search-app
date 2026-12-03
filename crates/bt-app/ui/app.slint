@@ -256,9 +256,10 @@ component ResultCard inherits Rectangle {
                 background: Theme.surface0;
                 border-width: 1px;
                 border-color: Theme.surface1;
-                vertical-alignment: center;
 
                 Text {
+                    width: parent.width;
+                    height: parent.height;
                     text: item.sources-label;
                     font-size: 10px;
                     color: Theme.yellow;
