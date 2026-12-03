@@ -12,7 +12,7 @@
 |---|---|
 | 产物 | Releases 页取 BT-Search-Rust-<版本>.exe（单文件绿色版，静态链接 CRT，不需要装 VC++ 运行时）。本版本**只有 3 个产物**：这个 exe、它的 `.zip`（同一个 exe 的压缩包）、以及 `BT-Search-Tauri-Setup-<版本>.exe`（Tauri 壳，构建于 `feat/tauri`，自带 Node 后端，**不在此清单范围**）。**本清单只验 Rust 主线。** |
 | 数据目录 | %APPDATA%\bt-search；设环境变量 BT_SEARCH_HOME 可整体搬走（config_store::data_dir 优先读它）。 |
-| 目录里的文件 | config.json（下载器）、pansou.json、indexers.json、sources.json（数据源唯一真源）、health.jsonl（每站历史 + 熔断依据）、cardigann/（目录定义缓存）、selection.csv（导出结果）。 |
+| 目录里的文件 | config.json（下载器）、pansou.json、indexers.json、sources.json（数据源唯一真源）、ui.json（界面偏好：主题 / 封面图 / 高亮 / 排序）、health.jsonl（每站历史 + 熔断依据）、cardigann/（目录定义缓存）、selection.csv（导出结果）。 |
 | 彻底重来 | 退出应用 → 把 %APPDATA%\bt-search 整个改名或删掉（或把 BT_SEARCH_HOME 指到空目录）→ 重启。⚠️ 删 health.jsonl 会一并清掉熔断判断依据（见 §7）。 |
 | 网络 | 需要外网，且能访问 indexers.prowlarr.com。 |
 
@@ -262,6 +262,8 @@
 | 6.6 | 搜索进行中把列表往下滚 | 结果增量追加，滚动位置**不被顶回顶部** | ☐ |
 | 6.7 | 看标题里的关键词 | 命中的词有高亮色 | ☐ |
 | 6.8 | 再点一次「设置」 | 面板收成「设置」，结果列表变高（不是留白塌陷） | ☐ |
+| 6.11 | 依次改：主题→亮色、封面图→大图、高亮→关、排序→日期，然后**退出应用再打开** | 四项都保持上次的选择（`%APPDATA%\bt-search\ui.json` 里有值）；高亮为关时标题不再带色块但文字完好 | ☐ |
+| 6.12 | 把 ui.json 删掉再启动 | 界面回到**加这些选项之前的样子**：暗色（Mocha）· 列表缩略图 · 高亮开 · 做种降序 —— 没有报错，也不弹配置损坏提示 | ☐ |
 | 6.10 | 设置 → 封面图：三档依次点一遍，再搜一次视频 | 缩略图档：每行左侧出现小海报，图没加载完时是灰色占位框且**行高不跳**；大图档：行上「详情」点开 460 宽面板，图按 contain 缩放；关闭档：不拉图、面板里也是占位。状态行分别显示「封面图：列表缩略图 / 详情大图 / 已关闭」 | ☐ |
 | 6.9 | 点顶栏「亮色」（再点回「暗色」） | 整套界面换成 Catppuccin Latte（浅底深字）；标题里的关键词**仍然高亮**（用 Latte 的 yellow）；列表**不跳回顶部**；状态行「主题：亮色（Latte）」 | ☐ |
 

@@ -243,7 +243,7 @@ pub trait Provider: Send + Sync {
 
 | 批 | 事项 | 落点 | 验收 |
 |---|---|---|---|
-| **A** | **设置持久化**（`%APPDATA%\bt-search\ui.json`，独立文件，不动 `config.json`）+ 高亮开关 + 记住排序 | `config_store`（新 `StoredUi`）、`main.rs` 的 `apply_theme`/`toggle_theme`/`pick_poster_mode`/`pick_sort`、`ui_model` | 重启后主题 / 封面图档位 / 高亮 / 排序都保持；**缺文件或旧文件一律回落到现状默认**（Mocha·缩略图·高亮开·做种降序）；`--selftest` 仍 12/12 |
+| **A** ✅ | **设置持久化**（`%APPDATA%\bt-search\ui.json`，独立文件，不动 `config.json`）+ 高亮开关 + 记住排序 | `config_store`（新 `StoredUi`）、`main.rs` 的 `apply_theme`/`toggle_theme`/`pick_poster_mode`/`pick_sort`、`ui_model` | 重启后主题 / 封面图档位 / 高亮 / 排序都保持；**缺文件或旧文件一律回落到现状默认**（Mocha·缩略图·高亮开·做种降序）；`--selftest` 仍 12/12 |
 | **B** | 超时（默认 10s）与熔断阈值（默认 3）放进「高级」折叠区 | `bt-core::http` / `health.rs` 常量改成可传参 | 默认值与现在逐字一致；改了立刻对下一次搜索生效 |
 | **C** | 去重合并开关 / 并发档位 / 字幕站可选 | `aggregate` / `subs` | 默认仍是「合并 + 现在这档并发 + 三家字幕站」 |
 
