@@ -245,7 +245,7 @@ pub trait Provider: Send + Sync {
 |---|---|---|---|
 | **A** ✅ | **设置持久化**（`%APPDATA%\bt-search\ui.json`，独立文件，不动 `config.json`）+ 高亮开关 + 记住排序 | `config_store`（新 `StoredUi`）、`main.rs` 的 `apply_theme`/`toggle_theme`/`pick_poster_mode`/`pick_sort`、`ui_model` | 重启后主题 / 封面图档位 / 高亮 / 排序都保持；**缺文件或旧文件一律回落到现状默认**（Mocha·缩略图·高亮开·做种降序）；`--selftest` 仍 12/12 |
 | **B** 🟡 | 超时已做（默认 10s，夹 3–120，落 `ui.json`，下一次请求即生效）；**熔断阈值暂缓** —— 它散在 `health.rs` / `sources.rs` 与多处测试里，收益低、改动面大，等真有需要再动 | `bt-core::http`（全局默认超时 AtomicU64）、`config_store::StoredUi` | 默认值与现在逐字一致（10s）；`with_timeout()` 造的客户端行为不变（优先级：单请求 > 客户端 > 全局） |
-| **C** | 去重合并开关 / 并发档位 / 字幕站可选 | `aggregate` / `subs` | 默认仍是「合并 + 现在这档并发 + 三家字幕站」 |
+| **C** 🟡 | **并发档位已做**（4 / 8 / 16，默认 8 = 现状，落 `ui.json`）；字幕站可选待做；**「去重合并开关」重新定性** —— 2026-12-03 查代码发现 Rust 版**从来没有跨站合并**（`apply_report` 是逐站 push，`dedup_dropped` 只是「各站报数之和 − 实际行数」的代理指标），所以它不是"开关"，是**新功能**：要做需先定合并规则（同 infoHash 取哪家的标题/大小/做种）。默认必须**关**才不改变现状 | `aggregate`（`set_max_concurrent`）/ `subs` / `ui_model` | 并发默认 8 与现在逐字一致；字幕默认三家全开；合并功能单独一轮、默认关 |
 
 **不做成选项的**（有意）：内嵌播放器（D2/D7）、结果缓存/收藏/历史、第三方 filter 的宽松放行策略。
 

@@ -46,6 +46,24 @@ use crate::{Provider, ProviderReport, ProviderState, ProviderStatus, SearchOutco
 /// full without looking like a DDoS. Bump if providers add more mirrors.」
 pub const MAX_CONCURRENT: usize = 8;
 
+/// 运行期可调的并发上限（默认 = [`MAX_CONCURRENT`]，一个字不变）。
+///
+/// 为什么要可调：慢网 / 弱机可以压到 4，反之可提到 16；默认档看到的并发与以前完全一样。
+static CONCURRENT_LIMIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(MAX_CONCURRENT);
+
+/// 改并发上限（夹在 1–32：手滑填个 999 会把站点打成 DDoS）。
+pub fn set_max_concurrent(n: usize) {
+    CONCURRENT_LIMIT.store(n.clamp(1, 32), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 当前并发上限。
+pub fn max_concurrent() -> usize {
+    CONCURRENT_LIMIT
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .max(1)
+}
+
 /// JS `search(query, { providers, page, browse })` 的入参。默认值照 JS 抄。
 #[derive(Debug, Clone)]
 pub struct SearchArgs<'a> {
@@ -329,7 +347,7 @@ pub async fn search(
         })
         .collect();
 
-    async_pool(tasks, MAX_CONCURRENT, |(p, results, status)| {
+    async_pool(tasks, max_concurrent(), |(p, results, status)| {
         per_provider.push((p.id().to_string(), status));
         all_results.extend(results);
     })
@@ -380,7 +398,7 @@ pub async fn search_stream(
         })
         .collect();
 
-    async_pool(tasks, MAX_CONCURRENT, |(p, results, status)| {
+    async_pool(tasks, max_concurrent(), |(p, results, status)| {
         // 顺序照 JS：先落 perProvider，再回调。
         per_provider.push((p.id().to_string(), status.clone()));
         on_provider(ProviderReport {

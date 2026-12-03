@@ -331,6 +331,8 @@ struct UiState {
     highlight: bool,
     /// 单站超时秒数（落盘；默认 10）
     timeout_secs: u64,
+    /// 并发上限（落盘；默认 8）
+    concurrency: usize,
     /// Video 搜索的代数围栏（与 [`Self::search_gen`] 同一套理由）。
     video_gen: u64,
     /// Pan 模式（网盘）：独立的模型 + 权威数据 + 代数围栏。
@@ -400,6 +402,7 @@ thread_local! {
         theme_mode: 0,
         highlight: true,
         timeout_secs: 10,
+        concurrency: 8,
         video_gen: 0,
         pan_model: Rc::new(VecModel::from(Vec::new())),
         pan_items: Vec::new(),
@@ -446,6 +449,7 @@ fn save_ui_prefs(st: &UiState) {
         sort: st.app.sort.id().to_string(),
         sort_asc: st.app.sort_asc,
         timeout_secs: st.timeout_secs,
+        concurrency: st.concurrency,
     };
     let _ = config_store::save_ui(&prefs);
 }
@@ -640,6 +644,20 @@ fn apply_timeout(ui: &AppWindow) {
         let mut st = s.borrow_mut();
         st.timeout_secs = secs;
         st.status = format!("单站超时：{secs} 秒");
+        ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
+    });
+}
+
+/// 设置里切并发档位（4 / 8 / 16，夹在 1–32）。默认 8 = 现状。
+fn pick_concurrency(ui: &AppWindow, n: i32) {
+    let n = (n as usize).clamp(1, 32);
+    bt_providers::aggregate::set_max_concurrent(n);
+    ui.set_concurrency(n as i32);
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.concurrency = n;
+        st.status = format!("并发：{n} 路");
         ui.set_status_text(st.status.clone().into());
         save_ui_prefs(&st);
     });
@@ -3002,6 +3020,9 @@ fn wire(ui: &AppWindow) {
             st.timeout_secs = prefs.timeout_secs.clamp(3, 120);
             bt_core::http::set_default_timeout(std::time::Duration::from_secs(st.timeout_secs));
             ui.set_adv_timeout(st.timeout_secs.to_string().into());
+            st.concurrency = prefs.concurrency.clamp(1, 32);
+            bt_providers::aggregate::set_max_concurrent(st.concurrency);
+            ui.set_concurrency(st.concurrency as i32);
             if let Some(k) = SortKey::parse(&prefs.sort) {
                 st.app.sort = k;
                 st.app.sort_asc = prefs.sort_asc;
@@ -3039,6 +3060,14 @@ fn wire(ui: &AppWindow) {
         ui.on_apply_timeout(move || {
             if let Some(ui) = weak.upgrade() {
                 apply_timeout(&ui);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_concurrency(move |n| {
+            if let Some(ui) = weak.upgrade() {
+                pick_concurrency(&ui, n);
             }
         });
     }

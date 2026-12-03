@@ -184,6 +184,13 @@ pub struct StoredUi {
     /// 单站超时（秒）。默认 10 = 加这个选项之前的行为
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+    /// 并发上限。默认 8 = 加这个选项之前的行为
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
+}
+
+fn default_concurrency() -> usize {
+    8
 }
 
 fn default_timeout_secs() -> u64 {
@@ -207,6 +214,7 @@ impl Default for StoredUi {
             sort: default_sort(),
             sort_asc: false,
             timeout_secs: default_timeout_secs(),
+            concurrency: default_concurrency(),
         }
     }
 }

@@ -611,6 +611,8 @@ export component AppWindow inherits Window {
     in-out property <bool> highlight: true;
     // 高级：单站超时（秒，默认 10 = 现状）
     in-out property <string> adv-timeout: "10";
+    // 并发档位（默认 8 = 现状）
+    in-out property <int> concurrency: 8;
     // 视频/网盘的详情大图面板（模式 1）。与 BT 的 detail-* 分开，互不干扰
     in-out property <bool> vdetail-open: false;
     in-out property <int> vdetail-idx: -1;
@@ -627,6 +629,8 @@ export component AppWindow inherits Window {
     callback pick-highlight(bool);
     // 高级：应用单站超时
     callback apply-timeout();
+    // 并发档位：4 / 8 / 16
+    callback pick-concurrency(int);
     // 视频行的「详情」（模式 1 的大图面板）
     callback open-video-detail(int);
     callback close-video-detail();
@@ -898,6 +902,43 @@ export component AppWindow inherits Window {
                         text: root.downloader-status;
                         color: Theme.sub;
                         font-size: 11px;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // ---- 高阶：并发档位（默认 8 路 = 现状）----
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "并发";
+                        width: 72px;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                    }
+                    AppButton {
+                        label: root.concurrency == 4 ? "[4]" : "4";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-concurrency(4); }
+                    }
+                    AppButton {
+                        label: root.concurrency == 8 ? "[8]" : "8";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-concurrency(8); }
+                    }
+                    AppButton {
+                        label: root.concurrency == 16 ? "[16]" : "16";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-concurrency(16); }
+                    }
+                    Text {
+                        text: "同时请求几家。默认 8 路；慢网调到 4 更稳，网好可以 16";
+                        font-size: 11px;
+                        color: Theme.dim;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
