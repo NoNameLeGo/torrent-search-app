@@ -53,6 +53,23 @@ async fn echo_server() -> String {
     format!("http://{addr}/")
 }
 
+#[tokio::test]
+async fn get_bytes_keeps_raw_bytes_and_maps_http_errors() {
+    // 二进制里带 NUL —— 走 `text()` 会坏掉，走 `bytes()` 必须原样回来
+    let url = oneshot(200, "PNG\u{0}DATA", Duration::ZERO).await;
+    let r = HttpClient::new().get_bytes(&url, None).await;
+    assert!(r.is_ok(), "{:?}", r.error);
+    assert_eq!(r.bytes.as_deref(), Some(b"PNG\0DATA".as_slice()));
+    assert_eq!(r.status, Some(200));
+
+    // 非 2xx：与 TextResponse 同口径 —— error 有值、status 是 None
+    let url = oneshot(404, "nope", Duration::ZERO).await;
+    let r = HttpClient::new().get_bytes(&url, None).await;
+    assert!(r.bytes.is_none());
+    assert_eq!(r.status, None);
+    assert!(r.error.is_some());
+}
+
 /// 读到请求头结束（`\r\n\r\n`）为止，避免响应发太早导致客户端 RST。
 async fn read_head(sock: &mut tokio::net::TcpStream) -> String {
     let mut buf: Vec<u8> = Vec::new();

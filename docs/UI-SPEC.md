@@ -98,10 +98,22 @@
 JSON 源解析 `vod_pic`（相对路径按 api 主机补全）、HTML 源解析卡片里的 `<img src>`（含 `data-src` 兜底），
 都归一成**绝对 URL**；拿不到就是 `None`（不拿站点 logo 凑）。有单测钉着。
 
-**渲染还差一步，且要先拍一个依赖**：Slint 吃不了 http URL —— 要么加 `image` crate 解码后
-`Image::from_rgba8`，要么落临时文件走 `Image::load_from_path`。`arboard` 当初特意关掉
-`image-data` 特性就是为了不拉 image / tiff 那一串包，所以这是个**体积决策**，
-要单独拍板并跑一轮 `lockfile.yml` 重生成 `Cargo.lock`。
+**渲染方案（2026-12-03 查官方文档后定，不靠猜）**：走 `Image::load_from_data(bytes, Some("jpg"))`
+—— [docs.rs/slint · Image](https://docs.rs/slint/latest/slint/struct.Image.html) 的签名是
+`load_from_data(data: &[u8], format: Option<&str>) -> Result<Image, LoadImageError>`，
+注明 *Available on crate feature `image-decoders`*。配套新增 `bt_core::http::get_bytes`（拉原始字节）。
+
+| 方案 | 结论 |
+|---|---|
+| `Image::load_from_path` + 自己落临时文件 | 能用，但要多管一份磁盘缓存（目录 / 过期 / 清理），没换来任何好处 |
+| 自己解码（`image` crate）+ `Image::from_rgba8` | 能用，但 `from_rgba8` 要 `SharedPixelBuffer<Rgba<u8>>`，多一层像素类型转换；解码本来也不用自己写 |
+| **`load_from_data` 直接吃字节** | ✅ 选它：不落盘、不自己解码、不做两次转换 |
+
+体积核过：`image 0.25.10`（连同 `png` / `zune-jpeg` / `gif`）**本来就在 `Cargo.lock` 里**
+—— `i-slint-core` 依赖它 ⇒ 不需要新增直接依赖，也不动 S1 的 25MB 回归门。
+
+⚠️ 留给 CI 确认一件事：bt-app 的 `slint = "1.18"` 没写 `features`，`image-decoders` 是否在默认特性里
+（从依赖图看是开着的）。若 CI 报该 feature 缺失，显式加 `features = ["image-decoders"]` 即可（不新增包）。
 
 ### 5.2 主题切换 Mocha / Latte
 

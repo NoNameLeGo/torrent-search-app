@@ -96,6 +96,32 @@ impl TextResponse {
     }
 }
 
+/// `get_bytes` 的返回（封面图这类二进制）。
+///
+/// 与 [`TextResponse`] 同口径：**永不返回 `Err`**，失败落在 `error`；
+/// 且 error 路径上 `status` 一律是 `None`（复刻 JS catch 分支的行为）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BytesResponse {
+    pub bytes: Option<Vec<u8>>,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+}
+
+impl BytesResponse {
+    fn fail(error: String) -> Self {
+        Self {
+            bytes: None,
+            status: None,
+            error: Some(error),
+        }
+    }
+
+    /// `error.is_none()` 的糖。
+    pub fn is_ok(&self) -> bool {
+        self.error.is_none()
+    }
+}
+
 /// `get_json` / `post_json` 的返回。
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsonResponse<T> {
@@ -229,6 +255,14 @@ impl HttpClient {
         send_text(self.request(reqwest::Method::GET, url, opts)).await
     }
 
+    /// GET 一段**原始字节**（封面图 / 图标）。语义与 [`get_text`] 一致。
+    ///
+    /// ⚠️ 为什么不复用 `get_text`：`res.text()` 会按响应头 charset 解码，
+    /// 二进制被当文本处理会变成一堆 `U+FFFD`，解出来的图必然坏 —— 而且是**静默**坏。
+    pub async fn get_bytes(&self, url: &str, opts: Option<&ReqOpts>) -> BytesResponse {
+        send_bytes(self.request(reqwest::Method::GET, url, opts)).await
+    }
+
     /// POST 一个 `application/x-www-form-urlencoded` body，返回文本（HTML）。
     ///
     /// 有些老站点（EmpireCMS 的 `/e/search/index.php`）只认表单 POST，不认 GET；
@@ -292,6 +326,27 @@ async fn send_text(req: reqwest::RequestBuilder) -> TextResponse {
             }
         }
         Err(e) => TextResponse::fail(map_err(&e)),
+    }
+}
+
+/// 发送请求并把响应体当**原始字节**读 —— [`get_bytes`] 的后半段。
+async fn send_bytes(req: reqwest::RequestBuilder) -> BytesResponse {
+    match req.send().await {
+        Ok(res) => {
+            let status = res.status();
+            if !status.is_success() {
+                return BytesResponse::fail(http_status_error(status));
+            }
+            match res.bytes().await {
+                Ok(b) => BytesResponse {
+                    bytes: Some(b.to_vec()),
+                    status: Some(status.as_u16()),
+                    error: None,
+                },
+                Err(e) => BytesResponse::fail(map_err(&e)),
+            }
+        }
+        Err(e) => BytesResponse::fail(map_err(&e)),
     }
 }
 
