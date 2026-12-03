@@ -244,7 +244,7 @@ pub trait Provider: Send + Sync {
 | 批 | 事项 | 落点 | 验收 |
 |---|---|---|---|
 | **A** ✅ | **设置持久化**（`%APPDATA%\bt-search\ui.json`，独立文件，不动 `config.json`）+ 高亮开关 + 记住排序 | `config_store`（新 `StoredUi`）、`main.rs` 的 `apply_theme`/`toggle_theme`/`pick_poster_mode`/`pick_sort`、`ui_model` | 重启后主题 / 封面图档位 / 高亮 / 排序都保持；**缺文件或旧文件一律回落到现状默认**（Mocha·缩略图·高亮开·做种降序）；`--selftest` 仍 12/12 |
-| **B** | 超时（默认 10s）与熔断阈值（默认 3）放进「高级」折叠区 | `bt-core::http` / `health.rs` 常量改成可传参 | 默认值与现在逐字一致；改了立刻对下一次搜索生效 |
+| **B** 🟡 | 超时已做（默认 10s，夹 3–120，落 `ui.json`，下一次请求即生效）；**熔断阈值暂缓** —— 它散在 `health.rs` / `sources.rs` 与多处测试里，收益低、改动面大，等真有需要再动 | `bt-core::http`（全局默认超时 AtomicU64）、`config_store::StoredUi` | 默认值与现在逐字一致（10s）；`with_timeout()` 造的客户端行为不变（优先级：单请求 > 客户端 > 全局） |
 | **C** | 去重合并开关 / 并发档位 / 字幕站可选 | `aggregate` / `subs` | 默认仍是「合并 + 现在这档并发 + 三家字幕站」 |
 
 **不做成选项的**（有意）：内嵌播放器（D2/D7）、结果缓存/收藏/历史、第三方 filter 的宽松放行策略。
