@@ -613,6 +613,10 @@ export component AppWindow inherits Window {
     in-out property <string> adv-timeout: "10";
     // 并发档位（默认 8 = 现状）
     in-out property <int> concurrency: 8;
+    // 字幕站开关（默认三家全开 = 现状）
+    in-out property <bool> sub-subhd: true;
+    in-out property <bool> sub-assrt: true;
+    in-out property <bool> sub-zimuku: true;
     // 视频/网盘的详情大图面板（模式 1）。与 BT 的 detail-* 分开，互不干扰
     in-out property <bool> vdetail-open: false;
     in-out property <int> vdetail-idx: -1;
@@ -631,6 +635,8 @@ export component AppWindow inherits Window {
     callback apply-timeout();
     // 并发档位：4 / 8 / 16
     callback pick-concurrency(int);
+    // 字幕站开关：id 是 subs::SubtitleSite.id（subhd / assrt / zimuku）
+    callback pick-sub-site(string);
     // 视频行的「详情」（模式 1 的大图面板）
     callback open-video-detail(int);
     callback close-video-detail();
@@ -902,6 +908,43 @@ export component AppWindow inherits Window {
                         text: root.downloader-status;
                         color: Theme.sub;
                         font-size: 11px;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // ---- 字幕站（默认三家全开）----
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "字幕站";
+                        width: 72px;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                    }
+                    AppButton {
+                        label: root.sub-subhd ? "[SubHD]" : "SubHD";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-sub-site("subhd"); }
+                    }
+                    AppButton {
+                        label: root.sub-assrt ? "[ASSRT]" : "ASSRT";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-sub-site("assrt"); }
+                    }
+                    AppButton {
+                        label: root.sub-zimuku ? "[字幕库]" : "字幕库";
+                        height: 26px;
+                        text-size: 11px;
+                        clicked => { root.pick-sub-site("zimuku"); }
+                    }
+                    Text {
+                        text: "只影响详情面板「找字幕」的按钮，三家都关就整块不显示";
+                        font-size: 11px;
+                        color: Theme.dim;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
@@ -1940,21 +1983,22 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 6px;
 
-                        AppButton {
+                        // 三家各自可关（设置 → 字幕站）；默认全开 = 老行为
+                        if root.sub-subhd : AppButton {
                             label: "SubHD";
                             height: 30px;
                             text-size: 11px;
                             clicked => { root.find-subtitle(root.detail-idx, "subhd"); }
                         }
 
-                        AppButton {
+                        if root.sub-assrt : AppButton {
                             label: "ASSRT";
                             height: 30px;
                             text-size: 11px;
                             clicked => { root.find-subtitle(root.detail-idx, "assrt"); }
                         }
 
-                        AppButton {
+                        if root.sub-zimuku : AppButton {
                             label: "字幕库";
                             height: 30px;
                             text-size: 11px;

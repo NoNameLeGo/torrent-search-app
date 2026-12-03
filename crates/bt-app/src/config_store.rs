@@ -187,6 +187,13 @@ pub struct StoredUi {
     /// 并发上限。默认 8 = 加这个选项之前的行为
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
+    /// 字幕站（三家默认全开 = 老行为）
+    #[serde(default = "yes")]
+    pub sub_subhd: bool,
+    #[serde(default = "yes")]
+    pub sub_assrt: bool,
+    #[serde(default = "yes")]
+    pub sub_zimuku: bool,
 }
 
 fn default_concurrency() -> usize {
@@ -215,6 +222,9 @@ impl Default for StoredUi {
             sort_asc: false,
             timeout_secs: default_timeout_secs(),
             concurrency: default_concurrency(),
+            sub_subhd: true,
+            sub_assrt: true,
+            sub_zimuku: true,
         }
     }
 }

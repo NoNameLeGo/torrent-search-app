@@ -333,6 +333,10 @@ struct UiState {
     timeout_secs: u64,
     /// 并发上限（落盘；默认 8）
     concurrency: usize,
+    /// 字幕站开关（落盘；默认三家全开）
+    sub_subhd: bool,
+    sub_assrt: bool,
+    sub_zimuku: bool,
     /// Video 搜索的代数围栏（与 [`Self::search_gen`] 同一套理由）。
     video_gen: u64,
     /// Pan 模式（网盘）：独立的模型 + 权威数据 + 代数围栏。
@@ -403,6 +407,9 @@ thread_local! {
         highlight: true,
         timeout_secs: 10,
         concurrency: 8,
+        sub_subhd: true,
+        sub_assrt: true,
+        sub_zimuku: true,
         video_gen: 0,
         pan_model: Rc::new(VecModel::from(Vec::new())),
         pan_items: Vec::new(),
@@ -450,6 +457,9 @@ fn save_ui_prefs(st: &UiState) {
         sort_asc: st.app.sort_asc,
         timeout_secs: st.timeout_secs,
         concurrency: st.concurrency,
+        sub_subhd: st.sub_subhd,
+        sub_assrt: st.sub_assrt,
+        sub_zimuku: st.sub_zimuku,
     };
     let _ = config_store::save_ui(&prefs);
 }
@@ -645,6 +655,36 @@ fn apply_timeout(ui: &AppWindow) {
         st.timeout_secs = secs;
         st.status = format!("单站超时：{secs} 秒");
         ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
+    });
+}
+
+/// 设置里开关某个字幕站（默认三家全开 = 加这个开关之前的行为）。
+///
+/// 只影响详情面板里「找字幕」那一排按钮 —— 不涉及搜索、不影响已有结果。
+fn pick_sub_site(ui: &AppWindow, id: String) {
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        let on = match id.as_str() {
+            "subhd" => {
+                st.sub_subhd = !st.sub_subhd;
+                st.sub_subhd
+            }
+            "assrt" => {
+                st.sub_assrt = !st.sub_assrt;
+                st.sub_assrt
+            }
+            "zimuku" => {
+                st.sub_zimuku = !st.sub_zimuku;
+                st.sub_zimuku
+            }
+            _ => return,
+        };
+        st.status = format!("字幕站 {id}：{}", if on { "开" } else { "关" });
+        ui.set_status_text(st.status.clone().into());
+        ui.set_sub_subhd(st.sub_subhd);
+        ui.set_sub_assrt(st.sub_assrt);
+        ui.set_sub_zimuku(st.sub_zimuku);
         save_ui_prefs(&st);
     });
 }
@@ -3023,6 +3063,12 @@ fn wire(ui: &AppWindow) {
             st.concurrency = prefs.concurrency.clamp(1, 32);
             bt_providers::aggregate::set_max_concurrent(st.concurrency);
             ui.set_concurrency(st.concurrency as i32);
+            st.sub_subhd = prefs.sub_subhd;
+            st.sub_assrt = prefs.sub_assrt;
+            st.sub_zimuku = prefs.sub_zimuku;
+            ui.set_sub_subhd(st.sub_subhd);
+            ui.set_sub_assrt(st.sub_assrt);
+            ui.set_sub_zimuku(st.sub_zimuku);
             if let Some(k) = SortKey::parse(&prefs.sort) {
                 st.app.sort = k;
                 st.app.sort_asc = prefs.sort_asc;
@@ -3068,6 +3114,14 @@ fn wire(ui: &AppWindow) {
         ui.on_pick_concurrency(move |n| {
             if let Some(ui) = weak.upgrade() {
                 pick_concurrency(&ui, n);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_sub_site(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                pick_sub_site(&ui, id.to_string());
             }
         });
     }
