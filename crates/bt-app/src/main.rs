@@ -896,8 +896,10 @@ fn to_slint_row(r: &RowData, selected: &HashSet<u64>) -> ResultRow {
         title_plain: r.title_plain.clone().into(),
         meta: r.meta.clone().into(),
         provider: r.provider.clone().into(),
-        // 单行（不合并）没有徽章
+        // 单行（不合并）没有徽章、不在展开态、也不是子行
         sources_label: "".into(),
+        expanded: false,
+        is_source: false,
         seeds: r.seeds,
         leechers: r.leechers,
         action_label: r.action.label().into(),
