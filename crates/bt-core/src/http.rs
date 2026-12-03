@@ -30,6 +30,24 @@ pub const USER_AGENTS: [&str; 4] = [
 ];
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 全局默认超时（毫秒）。默认就是 [`DEFAULT_TIMEOUT`]，应用启动时可覆盖一次。
+///
+/// ⚠️ 为什么要「全局可调」而不是重建客户端：`http()` 是 `'static` 单例（reqwest 的
+/// 连接池要复用），换客户端会丢池子，还要动所有 provider 的调用点。
+static DEFAULT_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_TIMEOUT.as_millis() as u64);
+
+/// 改全局默认超时（应用按用户设置调一次）。范围夹在 1ms–600s，别让手改的配置把网络卡死。
+pub fn set_default_timeout(d: Duration) {
+    let ms = d.as_millis().clamp(1, 600_000) as u64;
+    DEFAULT_TIMEOUT_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 当前全局默认超时。
+pub fn default_timeout() -> Duration {
+    Duration::from_millis(DEFAULT_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
 const MAX_REDIRECTS: usize = 5;
 
 static UA_CURSOR: AtomicUsize = AtomicUsize::new(0);
@@ -161,6 +179,8 @@ impl<T> JsonResponse<T> {
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     client: reqwest::Client,
+    /// 这个客户端**自带**的超时（`with_timeout` 造的）。`None` = 用全局默认。
+    timeout: Option<Duration>,
 }
 
 impl Default for HttpClient {
@@ -196,6 +216,7 @@ impl HttpClient {
     pub fn without_redirects() -> Self {
         Self {
             client: Self::build(DEFAULT_TIMEOUT, reqwest::redirect::Policy::none()),
+            timeout: None,
         }
     }
 
@@ -206,6 +227,7 @@ impl HttpClient {
                 DEFAULT_TIMEOUT,
                 reqwest::redirect::Policy::limited(MAX_REDIRECTS),
             ),
+            timeout: None,
         }
     }
 
@@ -213,6 +235,7 @@ impl HttpClient {
     pub fn with_timeout(timeout: Duration) -> Self {
         Self {
             client: Self::build(timeout, reqwest::redirect::Policy::limited(MAX_REDIRECTS)),
+            timeout: Some(timeout),
         }
     }
 
@@ -243,11 +266,12 @@ impl HttpClient {
                 }
             }
         }
-        let mut req = self.client.request(method, url).headers(hm);
-        if let Some(t) = opts.and_then(|o| o.timeout) {
-            req = req.timeout(t);
-        }
-        req
+        // 超时优先级：**单请求** > **客户端自带** > **全局默认**（全局可被应用改）
+        let t = opts
+            .and_then(|o| o.timeout)
+            .or(self.timeout)
+            .unwrap_or_else(default_timeout);
+        self.client.request(method, url).headers(hm).timeout(t)
     }
 
     /// GET 一段文本（HTML）。永不失败返回 —— 失败看 `error`。

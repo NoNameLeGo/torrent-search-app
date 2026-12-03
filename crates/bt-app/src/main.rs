@@ -329,6 +329,8 @@ struct UiState {
     theme_mode: i32,
     /// 关键词高亮开关（落盘；默认开）
     highlight: bool,
+    /// 单站超时秒数（落盘；默认 10）
+    timeout_secs: u64,
     /// Video 搜索的代数围栏（与 [`Self::search_gen`] 同一套理由）。
     video_gen: u64,
     /// Pan 模式（网盘）：独立的模型 + 权威数据 + 代数围栏。
@@ -397,6 +399,7 @@ thread_local! {
         poster_mode: 0,
         theme_mode: 0,
         highlight: true,
+        timeout_secs: 10,
         video_gen: 0,
         pan_model: Rc::new(VecModel::from(Vec::new())),
         pan_items: Vec::new(),
@@ -442,6 +445,7 @@ fn save_ui_prefs(st: &UiState) {
         highlight: st.highlight,
         sort: st.app.sort.id().to_string(),
         sort_asc: st.app.sort_asc,
+        timeout_secs: st.timeout_secs,
     };
     let _ = config_store::save_ui(&prefs);
 }
@@ -617,6 +621,27 @@ fn spawn_poster(weak: slint::Weak<AppWindow>, gen: u64, url: String, target: Pos
                 PosterTarget::Detail => ui.set_vdetail_poster(image),
             }
         });
+    });
+}
+
+/// 设置里改「单站超时」。范围夹在 3–120 秒（默认 10 = 现状）。
+///
+/// 改的是 `bt_core::http` 的**全局默认**，下一次请求就生效 —— 不需要重启。
+fn apply_timeout(ui: &AppWindow) {
+    let raw = ui.get_adv_timeout().to_string();
+    let Ok(secs) = raw.trim().parse::<u64>() else {
+        ui.set_status_text("超时得填整数秒（3–120）".into());
+        return;
+    };
+    let secs = secs.clamp(3, 120);
+    bt_core::http::set_default_timeout(std::time::Duration::from_secs(secs));
+    ui.set_adv_timeout(secs.to_string().into());
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        st.timeout_secs = secs;
+        st.status = format!("单站超时：{secs} 秒");
+        ui.set_status_text(st.status.clone().into());
+        save_ui_prefs(&st);
     });
 }
 
@@ -2974,6 +2999,9 @@ fn wire(ui: &AppWindow) {
             let mut st = s.borrow_mut();
             st.poster_mode = poster_mode as u8;
             st.highlight = prefs.highlight;
+            st.timeout_secs = prefs.timeout_secs.clamp(3, 120);
+            bt_core::http::set_default_timeout(std::time::Duration::from_secs(st.timeout_secs));
+            ui.set_adv_timeout(st.timeout_secs.to_string().into());
             if let Some(k) = SortKey::parse(&prefs.sort) {
                 st.app.sort = k;
                 st.app.sort_asc = prefs.sort_asc;
@@ -3003,6 +3031,14 @@ fn wire(ui: &AppWindow) {
         ui.on_pick_highlight(move |on| {
             if let Some(ui) = weak.upgrade() {
                 pick_highlight(&ui, on);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_apply_timeout(move || {
+            if let Some(ui) = weak.upgrade() {
+                apply_timeout(&ui);
             }
         });
     }

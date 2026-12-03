@@ -181,6 +181,13 @@ pub struct StoredUi {
     /// 排序方向：`false` = 降序（默认，现状）
     #[serde(default)]
     pub sort_asc: bool,
+    /// 单站超时（秒）。默认 10 = 加这个选项之前的行为
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_timeout_secs() -> u64 {
+    10
 }
 
 fn yes() -> bool {
@@ -199,6 +206,7 @@ impl Default for StoredUi {
             highlight: true,
             sort: default_sort(),
             sort_asc: false,
+            timeout_secs: default_timeout_secs(),
         }
     }
 }
