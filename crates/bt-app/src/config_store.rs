@@ -187,7 +187,9 @@ pub struct StoredUi {
     /// 并发上限。默认 8 = 加这个选项之前的行为
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
-    /// 跨站合并：off / merged / expandable（默认 off = 现状；C 档下一轮接）
+    /// 跨站合并：off / merged / expandable。
+    /// ⚠️ 默认是 **expandable**（`default_merge()` 就是它）—— 这是用户拍板的唯一
+    /// 「有意改默认」的开关，别再按「默认 off = 现状」理解（2026-12-04 更正）。
     #[serde(default = "default_merge")]
     pub merge: String,
     /// 字幕站（三家默认全开 = 老行为）
