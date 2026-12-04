@@ -477,6 +477,10 @@ fn apply_theme(ui: &AppWindow, mode: i32) {
     // 顺序与 `.slint` 里 `Theme` 的声明一致：
     // crust / mantle / base / surface0 / surface1 / dim / sub / subtext / text / mauve /
     // peach / green / blue / maroon / yellow / ok / err / hl / accent / bg / card
+    // ⚠️ Latte 的 subtext 取 **subtext1 #5c5f77**（不是 subtext0 #6c6f85）：
+    // 它压在 surface1 填的按钮底上，subtext0 只有 ≈3.1:1，亮色主题下 chips 与
+    // 「展开/详情」的字几乎看不见（2026-12-04 真机确认）。subtext1 ≈4.9:1。
+    // Mocha 那边本来就是 subtext1 #a6adc8（≈4.9:1），不需要动。
     let p: [u32; 21] = if mode == 0 {
         [
             0x11111b, 0x181825, 0x1e1e2e, 0x313244, 0x45475a, 0x585b70, 0x7f849c, 0xa6adc8,
@@ -485,7 +489,7 @@ fn apply_theme(ui: &AppWindow, mode: i32) {
         ]
     } else {
         [
-            0xdce0e8, 0xe6e9ef, 0xeff1f5, 0xccd0da, 0xbcc0cc, 0x9ca0b0, 0x8c8fa1, 0x6c6f85,
+            0xdce0e8, 0xe6e9ef, 0xeff1f5, 0xccd0da, 0xbcc0cc, 0x9ca0b0, 0x8c8fa1, 0x5c5f77,
             0x4c4f69, 0x8839ef, 0xfe640b, 0x40a02b, 0x1e66f5, 0xe64553, 0xdf8e1d, 0x40a02b,
             0xd20f39, 0xdf8e1d, 0x1e66f5, 0xdce0e8, 0xe6e9ef,
         ]
