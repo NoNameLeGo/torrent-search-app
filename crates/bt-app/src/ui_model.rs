@@ -703,6 +703,40 @@ impl AppState {
     }
 
     /// 排序按钮的文案：选中的那个带方向箭头（`↓` 降序 / `↑` 升序）。
+    /// 合并之后**屏幕上会有多少行**（不考虑分类筛选 —— 筛选只是少显示，不是少算）。
+    ///
+    /// 与 [`Self::view_rows`] 用**同一套分组规则**（同 infoHash 才是同组，没有 hash 的各占一组），
+    /// 但不排序、不建 ViewRow —— 统计卡每回来一站就要算一次，没必要付那份开销。
+    ///
+    /// 用途：[`Self::dedup_dropped`] 的口径（2026-12-04 定）—— 合并开着时
+    /// 「去重」必须把**折叠掉的行**也算进去，否则屏幕上明明写着「3 个来源」，
+    /// 统计卡却恒为 0（真机看到的口径矛盾）。
+    pub fn merged_len(&self) -> usize {
+        if self.merge == MergeMode::Off {
+            return self.rows.len();
+        }
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut out = 0usize;
+        for r in &self.rows {
+            // 与 view_rows 逐字一致：trim + 小写 + 空串视为没有 hash
+            let hash = r
+                .info_hash
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .map(|h| h.to_ascii_lowercase());
+            match hash {
+                Some(h) => {
+                    if seen.insert(h) {
+                        out += 1;
+                    }
+                }
+                None => out += 1,
+            }
+        }
+        out
+    }
+
     pub fn sort_chips(&self) -> Vec<Chip> {
         SortKey::ALL
             .into_iter()
@@ -866,12 +900,17 @@ impl AppState {
         self.rows.get_mut(idx as usize)
     }
 
-    /// 跨站去重**丢掉**的条数（各站报数之和 − 现在留下的行数）。屏 01「本次统计」卡用。
+    /// 「去重」这一格：各站报数之和 − **合并之后会有多少行**（含被折叠掉的行）。屏 01「本次统计」卡用。
     ///
     /// ⚠️ `saturating_sub`：分类筛选不动 `rows`，但排序/重推等路径理论上不该让
     /// `rows` 反超报数 —— 真反超了也只显示 0，不该把 UI 数字变成天文数字。
     pub fn dedup_dropped(&self) -> usize {
-        self.raw_fetched.saturating_sub(self.rows.len())
+        // ⚠️ 口径（2026-12-04 用户拍板 A 案）：各站报数之和 − **合并之后会有多少行**。
+        // 合并关掉时 merged_len() == rows.len() ⇒ 与老口径（聚合层丢掉的行）逐字一致；
+        // 合并打开时把「折叠掉的行」也算进来，于是界面上满足
+        //   命中 − 去重 = 可见行数
+        // （否则屏幕上写着「3 个来源」，这里却恒为 0）。
+        self.raw_fetched.saturating_sub(self.merged_len())
     }
 
     /// 搜索结束后的状态行：`共 N 条 · X 家成功 / Y 家失败`。
@@ -1397,6 +1436,33 @@ mod tests {
         assert_eq!(v.len(), 2, "不合并 ⇒ 一行一组");
         assert_eq!(v[0].leader, 0);
         assert_eq!(v[1].leader, 1);
+    }
+
+    /// 「去重」的口径（2026-12-04 定 A 案）：合并关掉时与老口径完全一致；
+    /// 合并开着时要能自己验算 —— 「命中 − 去重 = 可见行数」。
+    #[test]
+    fn dedup_reports_folded_rows_only_when_merge_is_on() {
+        let mut st = AppState::new();
+        let mut a = row_at(0, "同 hash 1", 10, None, None);
+        a.info_hash = Some("AAA".to_string());
+        let mut b = row_at(1, "同 hash 2", 20, None, None);
+        b.info_hash = Some("AAA".to_string());
+        let c = row_at(2, "另一个", 5, None, None);
+        st.rows = vec![a, b, c];
+        st.raw_fetched = 3;
+
+        st.merge = MergeMode::Off;
+        assert_eq!(st.merged_len(), 3, "不合并 ⇒ 一行一组");
+        assert_eq!(st.dedup_dropped(), 0, "没有行被折叠，去重就是 0");
+
+        st.merge = MergeMode::Expandable;
+        assert_eq!(st.merged_len(), 2, "两个 hash ⇒ 两组");
+        assert_eq!(st.dedup_dropped(), 1, "折叠掉 1 行");
+        assert_eq!(
+            st.rows.len() - st.dedup_dropped(),
+            st.merged_len(),
+            "界面上必须自洽：命中 − 去重 = 可见行数"
+        );
     }
 
     fn row_at(idx: i32, name: &str, seeds: i32, size: Option<i64>, cat: Option<&str>) -> RowData {

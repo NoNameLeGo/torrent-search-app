@@ -53,7 +53,13 @@
   状态行也写「共 311 条」。
 - **原因**：`dedup_dropped() = raw_fetched − rows.len()`（`ui_model.rs:869-875`），
   而跨站合并只改**视图**（`view_rows`）不改 `rows` ⇒ 合并开启时这个数恒为 0。
-- **状态**：**待定口径**，未改代码。两种走法：
+- **状态**：✅ **2026-12-04 已按 A 案实现**（用户拍板）：
+  `dedup_dropped() = raw_fetched − merged_len()`，`merged_len()` 与 `view_rows()` 同一套分组规则
+  （同 infoHash 才算一组、空 hash 各占一行）。合并关掉时与原口径逐字一致；打开时满足
+  `命中 − 去重 = 可见行数`。单测 `dedup_reports_folded_rows_only_when_merge_is_on` 钉住两种模式。
+  另两个方案（B 换标签 / C 改状态行）未采用，理由：A 不新增概念且能自洽验算。
+
+（原记录的两种走法，留档：）
   1. `去重` 改成「合并掉多少」= `rows.len() − view_rows.len()`（合并关时 = 0）；
   2. 或统计卡在合并模式下直接换一组数字（分组数 / 原始条数）。
   ⚠️ 改它会牵动 `ui_model` 的单测，且需要先定「用户看到哪个数才不困惑」。
