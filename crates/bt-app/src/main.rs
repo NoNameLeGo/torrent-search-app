@@ -1174,8 +1174,11 @@ fn sync_small(ui: &AppWindow, st: &UiState) {
     if ui.get_mode() == 0 {
         ui.set_searching(st.app.chips.iter().any(|c| c.tone == Tone::Dim));
         ui.set_status_text(st.status.clone().into());
-        // ① 分页
-        ui.set_page(st.app.page as i32);
+        // ① 分页。
+        // ⚠️ `max(1)`：`AppState::page` 的默认值是 0（`derive(Default)`），
+        // 而页码语义是「1 起」。第一次搜索之前页面就是 0 ⇒ 界面上会显示「第 0 页 · 下一页」，
+        // 看起来像搜坏了（2026-12-04 真机切主题时看到）。
+        ui.set_page(st.app.page.max(1) as i32);
         ui.set_has_more(st.app.has_more);
     }
 
@@ -3833,6 +3836,18 @@ fn main() -> Result<(), slint::PlatformError> {
             sync_small(&ui, &st);
         });
     }
+
+    // 启动即同步一次右栏 / 分类 / 排序 / 页码。
+    //
+    // ⚠️ 上面那条路径只在「配过下载器」时才调 `sync_small`（见 3816 起的 if），
+    // 于是**全新机器**（没有 config.json）启动后：分类与排序 chips 是空的、
+    // 页数显示 0 —— 要等用户第一次搜索或切一次主题才补上。
+    // 2026-12-04 真机看到的就是「分类 / 排序」两行只剩标签。这里补一次，
+    // 代价是一次小模型重建（十几项），远小于用户看到半张空界面的困惑。
+    STATE.with(|s| {
+        let st = s.borrow();
+        sync_small(&ui, &st);
+    });
 
     ui.run()
 }
