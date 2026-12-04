@@ -733,8 +733,13 @@ export component AppWindow inherits Window {
     callback copy-selected-magnets();
 
     title: "BT 聚合搜索";
-    width: 1280px;
-    height: 832px;
+    // ⚠️ 初始尺寸必须能在**常见高分屏**上整屏放下。原来是 1280×832：
+    // 150% 缩放（2560×1600 ⇒ 逻辑只有 1138×711）时 = 1920×1248 物理，
+    // 比 1707×1067 的屏还大 ⇒ 顶栏最右的「亮色 / 设置」被推到屏幕外，
+    // 而布局**不会随窗口收缩**（2026-12-04 实测：SetWindowRect 之后元素坐标不变），
+    // 用户根本点不到设置。现取 1100×680 = 1650×1020 物理（+标题栏 ≈1051 < 1067）。
+    width: 1100px;
+    height: 680px;
     background: Theme.crust;
     // CJK 靠它 + 系统字体回退（spike 实测可行）
     default-font-family: "Microsoft YaHei";
