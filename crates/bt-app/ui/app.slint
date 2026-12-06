@@ -184,6 +184,11 @@ component AppButton inherits Rectangle {
 
 // 一条结果行。
 // ⚠️ 必须**转发** push：组件里的 `root` 指的是这个组件实例，不是窗口。
+// 一条结果行。
+// 版式（spike/ui-look 第二轮）：[勾选] [标题 15px + 元信息行] [做种/下载 药丸] [展开/详情/主操作]
+// 原先是「左侧 20px 海报数字 + 92px 徽章列 + 96px 来源列」——三列固定宽度把标题挤成窄缝；
+// 现在来源与徽章都收进元信息行，宽度让给标题。
+// ⚠️ 必须转发 push / open / toggle / toggle-group：组件里的 root 指它自己，不是窗口。
 component ResultCard inherits Rectangle {
     in property <ResultRow> item;
     callback push(int);
@@ -194,7 +199,7 @@ component ResultCard inherits Rectangle {
     // 展开 / 收起一个合并组（参数是组头那行的 idx）
     callback toggle-group(int);
 
-    height: 88px;
+    height: 84px;
     // 整行 hover 提亮：base 比列表外壳的 mantle 亮一档，Mocha / Latte 都成立。
     // 这个 TouchArea 只读 has-hover（AppButton 里已在用同一属性），不接点击。
     bgta := TouchArea { }
@@ -208,11 +213,11 @@ component ResultCard inherits Rectangle {
 
         HorizontalLayout {
             vertical-stretch: 1;
-            spacing: 12px;
+            spacing: 10px;
 
             // 勾选：实心块 = 选中（不用字形/图标，少一处排版风险）。
-            // 外面套一层 VerticalLayout 只为了**纵向居中** —— Rectangle 没有
-            // `vertical-alignment`（Text 才有），这是文件里已有的做法。
+            // 外面套一层 VerticalLayout 只为了纵向居中 —— Rectangle 没有
+            // vertical-alignment（Text 才有），这是文件里已有的做法。
             VerticalLayout {
                 width: 16px;
                 alignment: center;
@@ -231,21 +236,11 @@ component ResultCard inherits Rectangle {
                 }
             }
 
-            // 做种数：整行的视觉锚点（设计稿的「海报数字」）
-            Text {
-                text: "\{item.seeds}";
-                width: 64px;
-                font-size: 20px;
-                font-weight: 700;
-                color: Theme.green;
-                vertical-alignment: center;
-            }
-
-            // 标题（富文本 + 自动换行）+ 元信息
+            // 标题（富文本 + 自动换行）+ 元信息行
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                spacing: 4px;
+                spacing: 5px;
 
                 StyledText {
                     text: item.title-markup;
@@ -255,61 +250,109 @@ component ResultCard inherits Rectangle {
                     max-lines: 2;
                 }
 
-                Text {
-                    text: item.meta;
-                    color: Theme.sub;
-                    font-size: 11px;
+                HorizontalLayout {
+                    height: 18px;
+                    spacing: 8px;
+
+                    // 来源站：小药丸（blue = 你们定的「来源链接」语义）
+                    Rectangle {
+                        height: 18px;
+                        width: prov.preferred-width + 14px;
+                        border-radius: 5px;
+                        background: Theme.surface0;
+
+                        prov := Text {
+                            text: item.provider;
+                            font-size: 10px;
+                            color: Theme.blue;
+                            width: parent.width;
+                            height: parent.height;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // 大小 / 日期 / 分类：一条已经排好版的字符串（Rust 侧产出，不拆）
+                    Text {
+                        text: item.meta;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                    }
+
+                    // 合并组头：「N 个来源」徽章（空串 = 不显示）
+                    if item.sources-label != "" : Rectangle {
+                        height: 18px;
+                        width: srcb.preferred-width + 14px;
+                        border-radius: 5px;
+                        background: Theme.surface0;
+
+                        srcb := Text {
+                            text: item.sources-label;
+                            font-size: 10px;
+                            // mauve = 操作/选中；yellow 留给命中词，blue 是来源站
+                            color: Theme.mauve;
+                            width: parent.width;
+                            height: parent.height;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
 
-            // 合并组头：「N 个来源」徽章（空串 = 不显示）
-            if item.sources-label != "" : Rectangle {
-                width: 92px;
-                height: 22px;
-                border-radius: 11px;
-                background: Theme.surface0;
-                border-width: 1px;
-                border-color: Theme.surface1;
-
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: item.sources-label;
-                    font-size: 10px;
-                    // 徽章是「合并了几个来源」的信息位：yellow 留给命中词，blue 正好是
-                    // 你们定的「来源链接」语义，跟同行右侧的来源站同色系。
-                    color: Theme.blue;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            // 来源站
-            Text {
-                text: item.provider;
-                width: 96px;
-                font-size: 11px;
-                color: Theme.accent;
-                vertical-alignment: center;
-            }
-
-            // 动作（Rust 决定文案：取磁力/推送/解析中）+ 详情
+            // 右侧：做种 / 下载 药丸 + 动作
             HorizontalLayout {
                 spacing: 6px;
+
+                Rectangle {
+                    height: 22px;
+                    width: spr.preferred-width + 16px;
+                    border-radius: 6px;
+                    background: Theme.surface0;
+
+                    spr := Text {
+                        text: "▲ \{item.seeds}";
+                        font-size: 11px;
+                        // 低做种用 maroon（你们定的语义：maroon = 低做种）
+                        color: item.seeds < 5 ? Theme.maroon : Theme.green;
+                        width: parent.width;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 22px;
+                    width: lpr.preferred-width + 16px;
+                    border-radius: 6px;
+                    background: Theme.surface0;
+
+                    lpr := Text {
+                        text: "▼ \{item.leechers}";
+                        font-size: 11px;
+                        color: Theme.sub;
+                        width: parent.width;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
 
                 // 合一组的组头才有展开/收起
                 if item.sources-label != "" : AppButton {
                     label: item.expanded ? "收起" : "展开";
                     width: 56px;
-                    height: 30px;
+                    height: 28px;
                     text-size: 11px;
                     clicked => { root.toggle-group(item.idx); }
                 }
 
                 AppButton {
                     label: "详情";
-                    width: 64px;
-                    height: 30px;
+                    width: 60px;
+                    height: 28px;
                     text-size: 11px;
                     clicked => { root.open(item.idx); }
                 }
@@ -317,7 +360,7 @@ component ResultCard inherits Rectangle {
                 AppButton {
                     label: item.action-label;
                     width: 112px;
-                    height: 30px;
+                    height: 28px;
                     text-size: 11px;
                     primary: true;
                     clicked => { root.push(item.idx); }
