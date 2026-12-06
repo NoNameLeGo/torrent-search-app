@@ -1,0 +1,67 @@
+name: Spike UI (probe)
+
+# 视觉重做分支（spike/**）的**探针**：只产出一个可双击的 exe，给人在自己机器上看界面。
+#
+# ⚠️ 这**不是门**：不进 push/PR 主干门（rust.yml 才是），也不碰 main。
+#    触发只有两种，且都只作用于 spike/** 分支：
+#      · push 到 spike/**  —— 每轮改动自动出一版 exe
+#      · workflow_dispatch  —— ⚠️ GitHub 硬约束：dispatch 要求这个 workflow 文件
+#        **在默认分支上存在**；本文件只活在 spike 分支时，可靠路径是 push 触发。
+#
+# 为什么要有它：本机不编译（磁盘紧张，见 CLAUDE.md / AGENTS.md），编译一律在 Actions。
+# 所以"看一眼新皮肤"必须由 CI 产出产物，而不是本地 cargo run。
+
+on:
+  push:
+    branches: ['spike/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    name: Build exe for eyeballing
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 安装 Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 缓存
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      # 与 release.yml 的 rust job 同一套参数：静态 CRT，产物的体积与可移植性才有可比性。
+      - name: 构建（静态 CRT）
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p bt-app --bin bt-search
+
+      - name: 报体积（和正式产物对照用）
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l target/release/bt-search.exe
+          du -h target/release/bt-search.exe
+
+      - name: 产物改名（带分支 + sha，不会和正式产物混淆）
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-spike
+          BRANCH="${GITHUB_REF_NAME//\//-}"
+          SHA=$(git rev-parse --short HEAD)
+          cp target/release/bt-search.exe "dist-spike/BT-Search-spike-${BRANCH}-${SHA}.exe"
+          ls -l dist-spike
+
+      - name: Upload spike exe
+        uses: actions/upload-artifact@v6
+        with:
+          name: spike-exe-${{ github.sha }}
+          path: dist-spike/*.exe
+          retention-days: 14

@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="mauve">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BT 聚合搜索 · 视觉原型 v1</title>
+<style>
+/* ================= 设计令牌（将来 1:1 映射到 Slint 的 Theme 全局） ================= */
+:root{
+  --r-1:8px; --r-2:12px; --r-3:16px;
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:20px; --s-6:24px;
+  --fz-xs:11px; --fz-sm:12px; --fz-md:13px; --fz-lg:15px; --fz-xl:17px; --fz-2xl:22px;
+  --motion:160ms cubic-bezier(.2,.7,.3,1);
+  --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
+  --sans:-apple-system,"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
+}
+/* 与你 app.slint 的 Theme 对齐（1:1 映射，翻译时不用改名字）：
+   --bg=crust   --panel=base   --panel-2=mantle   --panel-3=surface0
+   --line=surface0   --line-2=surface1
+   --text=text   --text-2=subtext1   --text-3=overlay1
+   --accent=blue   --ok=green   --err=red   --warn=yellow   --mark=yellow(18~20%) */
+
+/* Catppuccin Latte */
+[data-theme="light"]{
+  --bg:#e6e9ef; --panel:#eff1f5; --panel-2:#eff1f5; --panel-3:#dce0e8; --hover:#e6e9ef;
+  --line:#ccd0da; --line-2:#bcc0cc;
+  --text:#4c4f69; --text-2:#5c5f77; --text-3:#7c7f93;
+  --accent:#1e66f5; --accent-fg:#eff1f5; --accent-soft:rgba(30,102,245,.10);
+  --ok:#40a02b; --ok-soft:rgba(64,160,43,.12);
+  --err:#d20f39; --err-soft:rgba(210,15,57,.10); --warn:#df8e1d;
+  --mark:rgba(223,142,29,.20); --mark-fg:#4c4f69;
+  --sh-1:0 1px 2px rgba(76,79,105,.08), 0 1px 3px rgba(76,79,105,.05);
+  --sh-2:0 10px 30px -12px rgba(76,79,105,.28), 0 2px 6px rgba(76,79,105,.08);
+}
+/* Catppuccin Mocha */
+[data-theme="dark"]{
+  --bg:#11111b; --panel:#1e1e2e; --panel-2:#181825; --panel-3:#313244; --hover:#313244;
+  --line:#313244; --line-2:#45475a;
+  --text:#cdd6f4; --text-2:#bac2de; --text-3:#7f849c;
+  --accent:#89b4fa; --accent-fg:#11111b; --accent-soft:rgba(137,180,250,.14);
+  --ok:#a6e3a1; --ok-soft:rgba(166,227,161,.14);
+  --err:#f38ba8; --err-soft:rgba(243,139,168,.14); --warn:#f9e2af;
+  --mark:rgba(249,226,175,.18); --mark-fg:#f9e2af;
+  --sh-1:0 1px 2px rgba(0,0,0,.45); --sh-2:0 12px 32px -12px rgba(0,0,0,.75);
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font:var(--fz-md)/1.5 var(--sans); -webkit-font-smoothing:antialiased;
+  display:flex; align-items:center; justify-content:center; padding:24px;
+  transition:background var(--motion), color var(--motion);
+}
+button{font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer}
+:focus-visible{outline:2px solid var(--accent); outline-offset:2px; border-radius:var(--r-1)}
+
+/* 强调色可选（Catppuccin 官方 26 色等权，没有"官方主色"；这里列出常用四档） */
+[data-theme="dark"][data-accent="mauve"]{--accent:#cba6f7; --accent-soft:rgba(203,166,247,.14)}
+[data-theme="light"][data-accent="mauve"]{--accent:#8839ef; --accent-soft:rgba(136,57,239,.10)}
+[data-theme="dark"][data-accent="lavender"]{--accent:#b4befe; --accent-soft:rgba(180,190,254,.14)}
+[data-theme="light"][data-accent="lavender"]{--accent:#7287fd; --accent-soft:rgba(114,135,253,.10)}
+[data-theme="dark"][data-accent="pink"]{--accent:#f5c2e7; --accent-soft:rgba(245,194,231,.14)}
+[data-theme="light"][data-accent="pink"]{--accent:#ea76cb; --accent-soft:rgba(234,118,203,.10)}
+[data-theme="dark"][data-accent="teal"]{--accent:#94e2d5; --accent-soft:rgba(148,226,213,.14)}
+[data-theme="light"][data-accent="teal"]{--accent:#179299; --accent-soft:rgba(23,146,153,.10)}
+[data-theme="dark"][data-accent="peach"]{--accent:#fab387; --accent-soft:rgba(250,179,135,.14)}
+[data-theme="light"][data-accent="peach"]{--accent:#fe640b; --accent-soft:rgba(254,100,11,.10)}
+
+/* ================= 窗口外壳 ================= */
+.win{
+  width:1280px; max-width:100%; height:832px; max-height:calc(100vh - 48px);
+  background:var(--panel); border:1px solid var(--line-2); border-radius:14px;
+  box-shadow:var(--sh-2); overflow:hidden; display:flex; flex-direction:column;
+}
+.titlebar{
+  height:38px; flex:0 0 auto; display:flex; align-items:center; gap:var(--s-2);
+  padding:0 0 0 var(--s-4); border-bottom:1px solid var(--line);
+  background:var(--panel-2); user-select:none;
+}
+.tb-dots{display:flex; gap:6px}
+.tb-dots i{width:10px;height:10px;border-radius:50%;background:var(--line-2);display:block}
+.tb-title{font-size:var(--fz-sm); color:var(--text-3); letter-spacing:.02em}
+.tb-spacer{flex:1}
+.tb-controls{display:flex; height:100%}
+.tb-controls button{width:44px; display:grid; place-items:center; color:var(--text-3); transition:background var(--motion),color var(--motion)}
+.tb-controls button:hover{background:var(--panel-3); color:var(--text)}
+.tb-controls button:last-child:hover{background:var(--err); color:#fff}
+
+/* ================= 顶部：搜索 + 模式 + 主题 ================= */
+.header{flex:0 0 auto; padding:var(--s-5) var(--s-5) var(--s-3); border-bottom:1px solid var(--line)}
+.searchline{display:flex; gap:var(--s-3); align-items:center}
+.brand{display:flex; align-items:center; gap:var(--s-2); font-size:var(--fz-lg); font-weight:600; letter-spacing:-.01em}
+.brand .logo{width:22px;height:22px;border-radius:6px;background:var(--accent);display:grid;place-items:center;color:var(--accent-fg);font-size:12px;font-weight:700}
+.searchbox{
+  flex:1; display:flex; align-items:center; gap:var(--s-2);
+  height:38px; padding:0 var(--s-3); background:var(--panel-2);
+  border:1px solid var(--line); border-radius:10px; transition:border-color var(--motion), box-shadow var(--motion), background var(--motion);
+}
+.searchbox:hover{border-color:var(--line-2)}
+.searchbox:focus-within{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); background:var(--panel)}
+.searchbox input{flex:1; border:0; background:none; outline:none; font-size:var(--fz-lg); color:var(--text)}
+.searchbox input::placeholder{color:var(--text-3)}
+.kbd{
+  font-family:var(--mono); font-size:10px; color:var(--text-3);
+  border:1px solid var(--line-2); border-bottom-width:2px; border-radius:5px;
+  padding:1px 5px; background:var(--panel-3); white-space:nowrap;
+}
+.seg{display:flex; padding:3px; background:var(--panel-3); border-radius:9px; gap:2px}
+.seg button{padding:5px 12px; border-radius:7px; font-size:var(--fz-sm); color:var(--text-2); transition:background var(--motion),color var(--motion),box-shadow var(--motion)}
+.seg button:hover{color:var(--text)}
+.seg button[aria-pressed="true"]{background:var(--panel); color:var(--text); box-shadow:var(--sh-1); font-weight:600}
+.theme-seg{padding:3px; gap:1px}
+.theme-seg button{width:28px; height:28px; padding:0; display:grid; place-items:center; border-radius:6px; color:var(--text-3); transition:var(--motion) all}
+.theme-seg button:hover{color:var(--text)}
+.theme-seg button[aria-pressed="true"]{background:var(--panel); color:var(--accent); box-shadow:var(--sh-1)}
+.icon-btn{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--text-2);border:1px solid var(--line);background:var(--panel-2);transition:var(--motion) all}
+.icon-btn:hover{color:var(--text); border-color:var(--line-2); background:var(--panel-3)}
+
+/* 过滤行 */
+.filters{display:flex; align-items:center; gap:var(--s-2); margin-top:var(--s-3); flex-wrap:wrap}
+.chip{
+  padding:4px 10px; border-radius:999px; font-size:var(--fz-sm); color:var(--text-2);
+  border:1px solid var(--line); background:transparent;
+  transition:background var(--motion),color var(--motion),border-color var(--motion);
+}
+.chip:hover{color:var(--text); border-color:var(--line-2); background:var(--panel-2)}
+.chip[aria-pressed="true"]{background:var(--accent-soft); border-color:transparent; color:var(--accent); font-weight:600}
+.sep{width:1px;height:16px;background:var(--line); margin:0 var(--s-1)}
+.meta-note{font-size:var(--fz-sm); color:var(--text-3); margin-left:auto; display:flex; align-items:center; gap:var(--s-2)}
+
+/* ================= 主体 ================= */
+.body{flex:1; display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:var(--s-4); padding:var(--s-4) var(--s-5); min-height:0}
+.listwrap{min-height:0; display:flex; flex-direction:column; background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-2); overflow:hidden}
+.listhead{
+  display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) var(--s-3);
+  border-bottom:1px solid var(--line); font-size:var(--fz-sm); color:var(--text-3);
+}
+.listhead .count{color:var(--text-2); font-variant-numeric:tabular-nums}
+.listhead .count b{color:var(--text); font-size:var(--fz-md)}
+.list{overflow:auto; flex:1; scrollbar-width:thin}
+
+/* 结果行 */
+.row{
+  display:grid; grid-template-columns:20px minmax(0,1fr) auto auto;
+  gap:var(--s-3); align-items:center;
+  padding:var(--s-3) var(--s-3) var(--s-3) var(--s-2);
+  border-bottom:1px solid var(--line);
+  transition:background var(--motion);
+  position:relative;
+}
+.row:hover{background:var(--hover)}
+.acts .btn:not(.primary){opacity:0}
+.row:hover .acts{opacity:1; transform:none}
+.row:hover .acts .btn{opacity:1}
+.row .cbx{
+  width:16px;height:16px;border:1.5px solid var(--line-2);border-radius:4.5px;
+  display:grid;place-items:center; background:var(--panel-2);
+  transition:var(--motion) all; cursor:pointer;
+}
+.row:hover .cbx{border-color:var(--text-3)}
+.row .cbx:checked,.row .cbx[aria-checked="true"]{background:var(--accent); border-color:var(--accent)}
+.row .cbx[aria-checked="true"]::after{content:"";width:7px;height:4px;border-left:2px solid var(--accent-fg);border-bottom:2px solid var(--accent-fg);transform:rotate(-45deg) translateY(-1px)}
+.main{min-width:0}
+.title{
+  font-size:var(--fz-lg); line-height:1.35; color:var(--text); letter-spacing:-.005em;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+.title mark{background:var(--mark); color:var(--mark-fg); border-radius:3px; padding:0 2px}
+.sub{display:flex; align-items:center; gap:var(--s-2); margin-top:5px; font-size:var(--fz-sm); color:var(--text-3); flex-wrap:wrap}
+.sub .dot{width:3px;height:3px;border-radius:50%;background:var(--line-2)}
+.prov{
+  padding:1px 7px; border-radius:6px; background:var(--panel-3); color:var(--text-2);
+  font-size:var(--fz-xs); font-family:var(--mono); cursor:default; position:relative;
+  transition:background var(--motion),color var(--motion);
+}
+.prov:hover{background:var(--accent-soft); color:var(--accent)}
+.prov[data-tip]:hover::after{
+  content:attr(data-tip); position:absolute; left:0; bottom:calc(100% + 6px);
+  background:var(--text); color:var(--panel); font:var(--fz-xs)/1.5 var(--sans);
+  padding:5px 8px; border-radius:6px; white-space:nowrap; z-index:5; box-shadow:var(--sh-1);
+}
+.peer{display:flex; gap:6px; align-items:center; font-variant-numeric:tabular-nums; font-size:var(--fz-sm)}
+.peer span{display:inline-flex; gap:3px; align-items:center; padding:2px 8px; border-radius:7px; background:var(--panel-3); color:var(--text-2)}
+.peer .s{color:var(--ok); background:var(--ok-soft)}
+.peer .l{color:var(--text-3)}
+.acts{display:flex; gap:var(--s-1); align-items:center}
+.acts .btn{transition:opacity var(--motion), color var(--motion), border-color var(--motion), background var(--motion)}
+.acts .btn{
+  height:26px; padding:0 11px; border-radius:7px; font-size:var(--fz-sm);
+  border:1px solid var(--line-2); color:var(--text-2); background:var(--panel);
+  transition:var(--motion) all; white-space:nowrap;
+}
+.acts .btn:hover{color:var(--text); border-color:var(--text-3)}
+.acts .btn.primary{background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:600}
+.acts .btn.primary:hover{filter:brightness(1.08)}
+
+/* 合并组 */
+.group{background:var(--panel)}
+.group .title{font-weight:600}
+.badge{
+  padding:1px 7px; border-radius:6px; font-size:var(--fz-xs);
+  background:var(--accent-soft); color:var(--accent); font-weight:600;
+}
+.chev{color:var(--text-3); font-size:10px; transition:var(--motion) transform}
+.group[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.subrow{
+  display:grid; grid-template-columns:20px 14px minmax(0,1fr) auto; gap:var(--s-3);
+  align-items:center; padding:9px var(--s-3) 9px var(--s-3); border-bottom:1px solid var(--line);
+  background:var(--panel); font-size:var(--fz-sm);
+}
+.subrow .rail{width:1px; height:38px; background:var(--line-2); justify-self:center; opacity:.8}
+.subrow:hover{background:var(--panel-2)}
+.subrow .title{font-size:var(--fz-md); font-weight:400; -webkit-line-clamp:1}
+
+/* ================= 侧栏 ================= */
+.side{min-height:0; display:flex; flex-direction:column; gap:var(--s-3); overflow:auto; scrollbar-width:thin}
+.card{background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-2); padding:var(--s-3) var(--s-4); transition:var(--motion) all}
+.card:hover{border-color:var(--line-2); box-shadow:var(--sh-1)}
+.card h3{margin:0 0 var(--s-2); font-size:var(--fz-xs); font-weight:600; color:var(--text-3); letter-spacing:.06em; text-transform:uppercase}
+.card .big{font-size:var(--fz-2xl); font-weight:600; letter-spacing:-.02em; font-variant-numeric:tabular-nums; line-height:1.15}
+.card .cap{font-size:var(--fz-sm); color:var(--text-3); margin-top:2px}
+.progress{height:5px; border-radius:99px; background:var(--panel-3); overflow:hidden; margin:var(--s-2) 0 var(--s-2)}
+.progress i{display:block; height:100%; width:63%; border-radius:99px; background:var(--accent); transition:width var(--motion)}
+.three{display:grid; grid-template-columns:repeat(3,1fr); gap:var(--s-2); margin-top:var(--s-1)}
+.three div{background:var(--panel); border:1px solid var(--line); border-radius:var(--r-1); padding:var(--s-2) var(--s-2) var(--s-2); text-align:center}
+.three b{display:block; font-size:var(--fz-lg); font-variant-numeric:tabular-nums}
+.three span{font-size:var(--fz-xs); color:var(--text-3)}
+.dl{display:flex; align-items:center; gap:var(--s-2); font-size:var(--fz-md)}
+.led{width:7px;height:7px;border-radius:50%;background:var(--ok); box-shadow:0 0 0 3px var(--ok-soft)}
+.led.bad{background:var(--err); box-shadow:0 0 0 3px var(--err-soft)}
+.sites{display:grid; grid-template-columns:1fr 1fr; gap:2px; margin-top:var(--s-1)}
+.site{
+  display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:6px;
+  font-size:var(--fz-sm); color:var(--text-2); transition:background var(--motion); cursor:default;
+}
+.site:hover{background:var(--panel)}
+.site .st{width:6px;height:6px;border-radius:50%;background:var(--ok); flex:0 0 auto}
+.site.bad .st{background:var(--err)}
+.site.bad{color:var(--text-3)}
+.site .n{margin-left:auto; font-variant-numeric:tabular-nums; font-size:var(--fz-xs); color:var(--text-3)}
+
+/* ================= 状态栏 ================= */
+.statusbar{
+  flex:0 0 auto; height:34px; display:flex; align-items:center; gap:var(--s-3);
+  padding:0 var(--s-5); border-top:1px solid var(--line); background:var(--panel-2);
+  font-size:var(--fz-sm); color:var(--text-3);
+}
+.statusbar .ok{color:var(--ok)} .statusbar .bad{color:var(--err)}
+.statusbar .right{margin-left:auto; display:flex; gap:var(--s-3); align-items:center}
+
+/* 紧凑密度 */
+.win[data-density="compact"] .row{padding:7px var(--s-3) 7px var(--s-2)}
+.win[data-density="compact"] .title{font-size:var(--fz-md); -webkit-line-clamp:1}
+.win[data-density="compact"] .sub{margin-top:2px}
+.win[data-density="compact"] .subrow{padding:4px var(--s-3)}
+.win[data-density="compact"] .acts .btn{height:24px; padding:0 9px}
+.win[data-density="compact"] .peer{font-size:var(--fz-xs)}
+
+/* ================= 空态 / 骨架 ================= */
+.empty{height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--s-3); padding:var(--s-6); text-align:center; position:relative; overflow:hidden}
+.watermark{position:absolute; inset:0; display:grid; place-items:center; font-size:200px; font-weight:700; color:var(--text); opacity:.03; letter-spacing:-.04em; user-select:none; font-variant-numeric:tabular-nums}
+.empty h2{margin:0; font-size:var(--fz-2xl); letter-spacing:-.02em; z-index:1}
+.empty p{margin:0; color:var(--text-3); font-size:var(--fz-md); z-index:1}
+.sugg{display:flex; gap:var(--s-2); flex-wrap:wrap; justify-content:center; z-index:1; margin-top:var(--s-2)}
+.skel{padding:var(--s-3); display:flex; flex-direction:column; gap:var(--s-3)}
+.skel .line,.skel .bar{background:var(--panel-3); border-radius:5px; height:11px}
+.skel .bar{height:22px; width:38%; border-radius:6px}
+.skel .item{display:flex; flex-direction:column; gap:8px; padding-bottom:var(--s-3); border-bottom:1px solid var(--line)}
+.skel .item > .line:nth-child(1){width:78%} .skel .item > .line:nth-child(2){width:46%}
+@media (prefers-reduced-motion:no-preference){
+  .skel .line,.skel .bar{animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+}
+
+/* ================= toast ================= */
+.toast{
+  position:fixed; left:50%; bottom:38px; transform:translate(-50%,16px);
+  background:var(--text); color:var(--panel); padding:9px 16px; border-radius:10px;
+  font-size:var(--fz-md); box-shadow:var(--sh-2); opacity:0; pointer-events:none;
+  transition:var(--motion) all; display:flex; align-items:center; gap:8px; z-index:50;
+}
+.toast.show{opacity:1; transform:translate(-50%,0)}
+.toast .tick{color:var(--ok)}
+.proto-tag{position:fixed; right:10px; bottom:8px; font-size:10px; color:var(--text-3); opacity:.6}
+</style>
+</head>
+<body>
+<div class="win">
+  <!-- 标题栏 -->
+  <div class="titlebar">
+    <span class="tb-dots"><i></i><i></i><i></i></span>
+    <span class="tb-title">BT 聚合搜索 — v0.5.2-beta</span>
+    <span class="tb-spacer"></span>
+    <div class="tb-controls">
+      <button aria-label="最小化">—</button><button aria-label="最大化">□</button><button aria-label="关闭">✕</button>
+    </div>
+  </div>
+
+  <!-- 头部 -->
+  <div class="header">
+    <div class="searchline">
+      <div class="brand"><span class="logo">B</span>BT 聚合搜索</div>
+      <label class="searchbox">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" value="沙丘 2160p" placeholder="搜索磁力 / 影视 / 网盘" aria-label="搜索关键词">
+        <span class="kbd">Ctrl K</span>
+      </label>
+      <div class="seg" role="group" aria-label="模式">
+        <button aria-pressed="true">磁力</button><button>视频</button><button>网盘</button>
+      </div>
+      <div class="seg theme-seg" id="themeSeg" role="group" aria-label="外观">
+        <button data-mode="system" aria-pressed="true" title="跟随系统">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        </button>
+        <button data-mode="light" aria-pressed="false" title="亮色（Latte）">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+        </button>
+        <button data-mode="dark" aria-pressed="false" title="暗色（Mocha）">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="filters">
+      <button class="chip" aria-pressed="true">相关性</button>
+      <button class="chip">做种数</button>
+      <button class="chip">体积</button>
+      <button class="chip">时间</button>
+      <span class="sep"></span>
+      <button class="chip">影视</button><button class="chip">音乐</button><button class="chip">软件</button><button class="chip">电子书</button>
+      <span class="meta-note">
+        <span class="kbd">/</span> 聚焦搜索
+        <span class="kbd">Esc</span> 关闭
+      </span>
+    </div>
+  </div>
+
+  <!-- 主体 -->
+  <div class="body">
+    <div class="listwrap">
+      <div class="listhead">
+        <span class="count"><b id="total">1,284</b> 条结果 · 18 家源</span>
+        <span class="sep"></span>
+        <span>合并 <b style="color:var(--text-2)">选择式</b></span>
+        <span style="margin-left:auto; display:flex; gap:6px; align-items:center">
+          密度
+          <span class="seg" style="padding:2px" id="densitySeg">
+            <button aria-pressed="true" data-d="cozy">宽松</button>
+            <button aria-pressed="false" data-d="compact">紧凑</button>
+          </span>
+          <span style="width:6px"></span>
+          状态
+          <span class="seg" style="padding:2px" id="stateSeg">
+            <button aria-pressed="true" data-st="rows">有结果</button>
+            <button aria-pressed="false" data-st="skel">加载中</button>
+            <button aria-pressed="false" data-st="empty">空态</button>
+          </span>
+        </span>
+      </div>
+
+      <div class="list" id="list">
+        <!-- 行 -->
+        <div class="row" role="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title"><mark>沙丘</mark>2 Dune Part Two 2024 2160p HDR10 DV 中英特效字幕</div>
+            <div class="sub">
+              <span class="prov" data-tip="来自 therarbg · 索引页 #41872">therarbg</span>
+              <span class="dot"></span><span>62.4 GB</span>
+              <span class="dot"></span><span>2 天前</span>
+              <span class="dot"></span><span>1 个文件</span>
+            </div>
+          </div>
+          <div class="peer"><span class="s">▲ 892</span><span class="l">▼ 31</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:8f2c...">取磁力</button></div>
+        </div>
+
+        <!-- 合并组（展开） -->
+        <div class="row group" aria-expanded="true">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title"><span class="chev">▶</span> 老友记 Friends S01–S10 1080p BluRay 中英双字</div>
+            <div class="sub">
+              <span class="badge">3 个来源</span>
+              <span class="dot"></span><span>218 GB</span>
+              <span class="dot"></span><span>合并 3 条</span>
+            </div>
+          </div>
+          <div class="peer"><span class="s">▲ 431</span><span class="l">▼ 12</span></div>
+          <div class="acts"><button class="btn">收起</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:4a71...">推送</button></div>
+        </div>
+        <div class="subrow"><span></span><span class="rail"></span><div class="main"><div class="title">老友记 Friends S01–S10 1080p BluRay x265 中英双字</div></div><div class="peer"><span class="prov" data-tip="knaben · 索引 #9c31">knaben</span><span class="s">▲ 402</span></div></div>
+        <div class="subrow"><span></span><span class="rail"></span><div class="main"><div class="title">Friends Complete Series 1080p BluRay DD5.1 x264</div></div><div class="peer"><span class="prov" data-tip="thepiratebay · 索引 #3f22">tpb</span><span class="s">▲ 88</span></div></div>
+        <div class="subrow"><span></span><span class="rail"></span><div class="main"><div class="title">Друзья / Friends 1-10 сезон 1080p 中字</div></div><div class="peer"><span class="prov" data-tip="rutor · 索引 #7a04">rutor</span><span class="s">▲ 12</span></div></div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">Ubuntu 24.04 LTS Desktop amd64 <mark>ISO</mark></div>
+            <div class="sub"><span class="prov" data-tip="thepiratebay">tpb</span><span class="dot"></span><span>5.5 GB</span><span class="dot"></span><span>3 周前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 1,204</span><span class="l">▼ 88</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:11aa...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">国家地理 纪录片合集 4K <mark>2160p</mark> 中文字幕 200 部</div>
+            <div class="sub"><span class="prov" data-tip="internetarchive">internetarchive</span><span class="dot"></span><span>1.4 TB</span><span class="dot"></span><span>5 个月前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 96</span><span class="l">▼ 3</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:22bb...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">Cyberpunk 2077 v2.13 + Phantom Liberty 全 DLC 中文免安装</div>
+            <div class="sub"><span class="prov" data-tip="zeromagnet">zeromagnet</span><span class="dot"></span><span>78.6 GB</span><span class="dot"></span><span>1 周前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 214</span><span class="l">▼ 19</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:33cc...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">周杰伦 全集 2000–2024 FLAC 无损 24bit</div>
+            <div class="sub"><span class="prov" data-tip="knaben">knaben</span><span class="dot"></span><span>18.7 GB</span><span class="dot"></span><span>4 天前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 512</span><span class="l">▼ 22</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:44dd...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">Adobe Photoshop 2024 v25.3.1 中文破解版 macOS + Windows</div>
+            <div class="sub"><span class="prov" data-tip="therarbg">therarbg</span><span class="dot"></span><span>3.2 GB</span><span class="dot"></span><span>2 周前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 356</span><span class="l">▼ 8</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:55ee...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">Power Rangers 合集 <mark>ISO</mark> 原盘 4K UHD 收藏版</div>
+            <div class="sub"><span class="prov" data-tip="linuxtracker">linuxtracker</span><span class="dot"></span><span>240 GB</span><span class="dot"></span><span>8 个月前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 4</span><span class="l">▼ 1</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:66ff...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">[澄空学园] 心灵奇旅 Soul 2020 <mark>2160p</mark> 简繁外挂</div>
+            <div class="sub"><span class="prov" data-tip="nyaa">nyaa</span><span class="dot"></span><span>24.1 GB</span><span class="dot"></span><span>6 天前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 188</span><span class="l">▼ 14</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:77gg...">取磁力</button></div>
+        </div>
+
+        <div class="row">
+          <span class="cbx" role="checkbox" aria-checked="false" tabindex="0"></span>
+          <div class="main">
+            <div class="title">Microsoft Office 2024 LTSC 中文 一键安装</div>
+            <div class="sub"><span class="prov" data-tip="torrent9">torrent9</span><span class="dot"></span><span>4.8 GB</span><span class="dot"></span><span>3 周前</span></div>
+          </div>
+          <div class="peer"><span class="s">▲ 273</span><span class="l">▼ 31</span></div>
+          <div class="acts"><button class="btn">详情</button><button class="btn primary" data-copy="magnet:?xt=urn:btih:88hh...">取磁力</button></div>
+        </div>
+      </div>
+
+      <!-- 加载骨架 -->
+      <div class="list skel" id="skel" hidden>
+        <div class="item"><div class="line"></div><div class="line"></div><div class="bar"></div></div>
+        <div class="item"><div class="line"></div><div class="line"></div><div class="bar"></div></div>
+        <div class="item"><div class="line"></div><div class="line"></div><div class="bar"></div></div>
+        <div class="item"><div class="line"></div><div class="line"></div><div class="bar"></div></div>
+        <div class="item"><div class="line"></div><div class="line"></div><div class="bar"></div></div>
+      </div>
+
+      <!-- 空态 -->
+      <div class="empty" id="empty" hidden>
+        <div class="watermark">18</div>
+        <h2>输入关键词，18 家源同时开搜</h2>
+        <p>磁力、视频、网盘三种模式并行 · 结果按做种数与相关性排序</p>
+        <div class="sugg">
+          <button class="chip">沙丘 2160p</button>
+          <button class="chip">Ubuntu ISO</button>
+          <button class="chip">FLAC 无损</button>
+          <button class="chip">纪录片 4K</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 侧栏 -->
+    <aside class="side">
+      <div class="card">
+        <h3>扫描进度</h3>
+        <div class="big" id="scanNum">11 <span style="font-size:var(--fz-md);color:var(--text-3);font-weight:400">/ 18</span></div>
+        <div class="progress"><i id="bar"></i></div>
+        <div class="cap">正在拉取 tpb · pypi 镜像…</div>
+      </div>
+      <div class="card">
+        <h3>下载器</h3>
+        <div class="dl"><span class="led"></span><span>qBittorrent 连接正常</span></div>
+        <div class="cap" style="margin-top:6px">127.0.0.1:8080 · 默认分类 bt-search</div>
+      </div>
+      <div class="card">
+        <h3>本次统计</h3>
+        <div class="three">
+          <div><b>1,284</b><span>命中</span></div>
+          <div><b>962</b><span>去重</span></div>
+          <div><b style="color:var(--err)">2</b><span>失败</span></div>
+        </div>
+        <div class="cap" style="margin-top:10px">用时 3.4 s · 并发 8</div>
+      </div>
+      <div class="card">
+        <h3>逐站状态</h3>
+        <div class="sites">
+          <div class="site"><span class="st"></span>knaben<span class="n">142</span></div>
+          <div class="site"><span class="st"></span>tpb<span class="n">88</span></div>
+          <div class="site bad"><span class="st"></span>rutor<span class="n">超时</span></div>
+          <div class="site"><span class="st"></span>nyaa<span class="n">66</span></div>
+          <div class="site"><span class="st"></span>therarbg<span class="n">44</span></div>
+          <div class="site"><span class="st"></span>limetorrents<span class="n">52</span></div>
+          <div class="site"><span class="st"></span>torrentscsv<span class="n">31</span></div>
+          <div class="site"><span class="st"></span>internetarchive<span class="n">25</span></div>
+          <div class="site"><span class="st"></span>megapeer<span class="n">19</span></div>
+          <div class="site"><span class="st"></span>yts<span class="n">12</span></div>
+          <div class="site"><span class="st"></span>torrent9<span class="n">9</span></div>
+          <div class="site"><span class="st"></span>audiobookbay<span class="n">7</span></div>
+          <div class="site"><span class="st"></span>zeromagnet<span class="n">6</span></div>
+          <div class="site"><span class="st"></span>linuxtracker<span class="n">4</span></div>
+          <div class="site bad"><span class="st"></span>filemood<span class="n">403</span></div>
+          <div class="site"><span class="st"></span>jackett<span class="n">73</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 状态栏 -->
+  <div class="statusbar">
+    <span class="ok">✓ 16 家正常</span><span class="bad">✕ 2 家失败</span>
+    <span>· 第 1 / 27 页</span>
+    <span class="right">
+      <span><span class="kbd">↑↓</span> 选择</span>
+      <span><span class="kbd">Space</span> 勾选</span>
+      <span><span class="kbd">Ctrl C</span> 复制磁力</span>
+      <span><span class="kbd">Ctrl P</span> 推送</span>
+    </span>
+  </div>
+</div>
+
+<div class="toast" id="toast"><span class="tick">✓</span><span id="toastText">已复制磁力链接</span></div>
+<span class="proto-tag">视觉原型 v2 · Catppuccin · 跟随系统</span>
+
+<script>
+const root = document.documentElement;
+const forced = new URLSearchParams(location.search).get('theme');
+const forcedAccent = new URLSearchParams(location.search).get('accent');
+if (forcedAccent) root.dataset.accent = forcedAccent;
+const mq = matchMedia('(prefers-color-scheme: dark)');
+let mode = localStorage.getItem('bt-appearance') || 'system';
+function resolved(){
+  if (forced) return forced;
+  if (mode === 'light' || mode === 'dark') return mode;
+  return mq.matches ? 'dark' : 'light';
+}
+function applyAppearance(){
+  root.dataset.theme = resolved();
+  document.querySelectorAll('#themeSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+}
+mq.addEventListener('change', applyAppearance);
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.mode; localStorage.setItem('bt-appearance', mode); applyAppearance();
+}));
+applyAppearance();
+// 主题切换
+let tt;
+function toast(text){
+  const el = document.getElementById('toast');
+  document.getElementById('toastText').textContent = text;
+  el.classList.add('show'); clearTimeout(tt);
+  tt = setTimeout(() => el.classList.remove('show'), 1600);
+}
+// 勾选
+document.querySelectorAll('.cbx').forEach(c => {
+  c.addEventListener('click', () => c.setAttribute('aria-checked', c.getAttribute('aria-checked') === 'true' ? 'false' : 'true'));
+});
+// 复制 → toast
+document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => toast('已复制磁力链接到剪贴板')));
+document.querySelectorAll('.acts .btn:not([data-copy])').forEach(b => b.addEventListener('click', () => toast('已推送到 qBittorrent')));
+// 合并组展开
+document.querySelectorAll('.group').forEach(g => g.addEventListener('click', e => {
+  if (e.target.closest('.acts') || e.target.closest('.cbx')) return;
+  const open = g.getAttribute('aria-expanded') === 'true';
+  g.setAttribute('aria-expanded', String(!open));
+  let n = g.nextElementSibling;
+  while (n && n.classList.contains('subrow')) { n.hidden = open; n = n.nextElementSibling; }
+}));
+// 密度
+const win = document.querySelector('.win');
+document.querySelectorAll('#densitySeg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#densitySeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  win.dataset.density = b.dataset.d;
+}));
+// 状态演示
+const list = document.getElementById('list'), skel = document.getElementById('skel'), empty = document.getElementById('empty');
+document.querySelectorAll('#stateSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#stateSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  const st = b.dataset.st;
+  list.hidden = st !== 'rows'; skel.hidden = st !== 'skel'; empty.hidden = st !== 'empty';
+});
+// 键盘
+document.addEventListener('keydown', e => {
+  const q = document.getElementById('q');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); q.focus(); q.select(); }
+  else if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+  else if (e.key === 'Escape') q.blur();
+});
+// 搜索框回车 → 跑一遍扫描动画
+document.getElementById('q').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const bar = document.getElementById('bar'), num = document.getElementById('scanNum');
+  let i = 0; bar.style.width = '0%'; num.innerHTML = '0 <span style="font-size:var(--fz-md);color:var(--text-3);font-weight:400">/ 18</span>';
+  clearInterval(window.__iv);
+  window.__iv = setInterval(() => {
+    i++; bar.style.width = Math.round(i / 18 * 100) + '%';
+    num.innerHTML = i + ' <span style="font-size:var(--fz-md);color:var(--text-3);font-weight:400">/ 18</span>';
+    if (i >= 18) { clearInterval(window.__iv); toast('搜索完成 · 1,284 条结果'); }
+  }, 110);
+});
+</script>
+</body>
+</html>
