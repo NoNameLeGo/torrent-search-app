@@ -150,10 +150,14 @@ component AppButton inherits Rectangle {
     // ⚠️ 用 `txt.preferred-width` 不会成环：Text 的 preferred-width 只取决于
     // 文字与字体，与它自己的 `width: parent.width` 无关。
     width: txt.preferred-width + 24px;
-    border-radius: 6px;
+    border-radius: 8px;
     border-width: 1px;
-    background: !root.active ? Theme.surface0 : (root.primary ? Theme.mauve : Theme.surface1);
-    border-color: !root.active ? Theme.surface0 : (root.primary ? Theme.mauve : Theme.surface0);
+    // 非主按钮改成「描边式」轻按钮：默认透明，hover 才浮起来。
+    // 只用官方 token（surface0 / surface1），不造中间色。
+    background: !root.active ? Theme.surface0
+              : (root.primary ? Theme.mauve
+              : (ta.has-hover ? Theme.surface0 : #00000000));
+    border-color: !root.active ? Theme.surface0 : (root.primary ? Theme.mauve : Theme.surface1);
     // hover 只降一点不透明度（Mocha 没有官方 hover 色，不自己造中间色）
     opacity: ta.has-hover && root.active ? 0.86 : 1.0;
 
@@ -191,7 +195,10 @@ component ResultCard inherits Rectangle {
     callback toggle-group(int);
 
     height: 88px;
-    background: transparent;
+    // 整行 hover 提亮：base 比列表外壳的 mantle 亮一档，Mocha / Latte 都成立。
+    // 这个 TouchArea 只读 has-hover（AppButton 里已在用同一属性），不接点击。
+    bgta := TouchArea { }
+    background: bgta.has-hover ? Theme.base : transparent;
 
     VerticalLayout {
         // 展开后的子行左缩进，视觉上挂在组头下面
@@ -243,7 +250,7 @@ component ResultCard inherits Rectangle {
                 StyledText {
                     text: item.title-markup;
                     default-color: Theme.text;
-                    default-font-size: 14px;
+                    default-font-size: 15px;
                     // 两条以内，超了省略 —— 中文标题 + 高亮 + 换行正是 M1 压过的组合
                     max-lines: 2;
                 }
@@ -269,7 +276,9 @@ component ResultCard inherits Rectangle {
                     height: parent.height;
                     text: item.sources-label;
                     font-size: 10px;
-                    color: Theme.yellow;
+                    // 徽章是「合并了几个来源」的信息位：yellow 留给命中词，blue 正好是
+                    // 你们定的「来源链接」语义，跟同行右侧的来源站同色系。
+                    color: Theme.blue;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
