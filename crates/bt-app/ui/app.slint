@@ -905,7 +905,7 @@ export component AppWindow inherits Window {
                         border-radius: 10px;
                         background: Theme.mantle;
                         border-width: 1px;
-                        border-color: searchin.has-focus ? Theme.mauve : Theme.surface0;
+                        border-color: searchin.has-focus ? Theme.mauve : Theme.surface1;
 
                         HorizontalLayout {
                             padding-left: 14px;
@@ -921,7 +921,9 @@ export component AppWindow inherits Window {
                                     text: root.mode == 1 ? "片名（回车搜索在线影视）" : (root.mode == 2 ? "网盘资源关键词（回车搜索）" : "关键词（回车搜索）");
                                     font-size: 15px;
                                     color: Theme.sub;
+                                    width: 100%;
                                     height: parent.height;
+                                    horizontal-alignment: left;
                                     vertical-alignment: center;
                                 }
 
@@ -930,6 +932,7 @@ export component AppWindow inherits Window {
                                     height: parent.height;
                                     font-size: 15px;
                                     color: Theme.text;
+                                    horizontal-alignment: left;
                                     vertical-alignment: center;
                                     text <=> root.query;
                                     accepted => { root.search(root.query); }
