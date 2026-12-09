@@ -894,31 +894,69 @@ export component AppWindow inherits Window {
                 spacing: 10px;
 
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
 
-                    LineEdit {
+                    // 搜索框：自绘外壳（大圆角 + 焦点变 mauve），里面是内建 TextInput。
+                    // 不用 std-widgets 的 LineEdit —— 它的背景/描边是内建的，改不动，
+                    // 做不出「搜索条是主角」这套视觉。TextInput 是语言内置元素，不需要 import。
+                    Rectangle {
                         horizontal-stretch: 1;
-                        placeholder-text: root.mode == 1 ? "片名（回车搜索在线影视）" : (root.mode == 2 ? "网盘资源关键词（回车搜索）" : "关键词（回车搜索）");
-                        text <=> root.query;
-                        accepted(t) => { root.search(t); }
+                        height: 40px;
+                        border-radius: 10px;
+                        background: Theme.mantle;
+                        border-width: 1px;
+                        border-color: searchin.has-focus ? Theme.mauve : Theme.surface0;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            searchin := TextInput {
+                                horizontal-stretch: 1;
+                                font-size: 15px;
+                                color: Theme.text;
+                                placeholder-text: root.mode == 1 ? "片名（回车搜索在线影视）" : (root.mode == 2 ? "网盘资源关键词（回车搜索）" : "关键词（回车搜索）");
+                                text <=> root.query;
+                                accepted => { root.search(root.query); }
+                            }
+
+                            // 键盘提示（纯装饰；快捷键绑定在 Rust 侧）
+                            Rectangle {
+                                height: 18px;
+                                width: 52px;
+                                border-radius: 5px;
+                                background: Theme.surface0;
+
+                                Text {
+                                    text: "Ctrl K";
+                                    font-size: 9px;
+                                    color: Theme.sub;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
 
                     AppButton {
                         label: root.searching ? "搜索中…" : "搜索";
-                        width: 88px;
-                        height: 34px;
+                        width: 92px;
+                        height: 40px;
                         primary: true;
                         active: !root.searching;
                         clicked => { root.search(root.query); }
                     }
 
-                    // ① 分页：`has-more` 来自引擎层，不是"这页满了"的猜测
-                    // ⚠️ 用 `if` 而不是 `visible:` —— Slint 的 visible 只停止绘制，
+                    // ① 分页：has-more 来自引擎层，不是"这页满了"的猜测
+                    // ⚠️ 用 if 而不是 visible: —— Slint 的 visible 只停止绘制，
                     // **仍然占布局空间**（ogoffart：#4021），会让列表被挤扁。
                     if root.mode == 0 : AppButton {
                         label: "第 \{root.page} 页 · 下一页";
-                        width: 124px;
-                        height: 34px;
+                        width: 128px;
+                        height: 40px;
                         active: !root.searching && root.has-more;
                         clicked => { root.next-page(); }
                     }
