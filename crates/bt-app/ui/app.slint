@@ -912,13 +912,28 @@ export component AppWindow inherits Window {
                             padding-right: 10px;
                             spacing: 8px;
 
-                            searchin := TextInput {
+                            // ⚠️ TextInput 没有 placeholder-text（CI 实测报错：Unknown property）。
+                            // 改成在它底下垫一条 Text：输入框不画背景，空输入时提示自然露出来。
+                            Rectangle {
                                 horizontal-stretch: 1;
-                                font-size: 15px;
-                                color: Theme.text;
-                                placeholder-text: root.mode == 1 ? "片名（回车搜索在线影视）" : (root.mode == 2 ? "网盘资源关键词（回车搜索）" : "关键词（回车搜索）");
-                                text <=> root.query;
-                                accepted => { root.search(root.query); }
+
+                                if root.query == "" : Text {
+                                    text: root.mode == 1 ? "片名（回车搜索在线影视）" : (root.mode == 2 ? "网盘资源关键词（回车搜索）" : "关键词（回车搜索）");
+                                    font-size: 15px;
+                                    color: Theme.sub;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                }
+
+                                searchin := TextInput {
+                                    width: 100%;
+                                    height: parent.height;
+                                    font-size: 15px;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    text <=> root.query;
+                                    accepted => { root.search(root.query); }
+                                }
                             }
 
                             // 键盘提示（纯装饰；快捷键绑定在 Rust 侧）
