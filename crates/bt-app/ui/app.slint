@@ -591,15 +591,15 @@ component ChipRow inherits Rectangle {
     in property <bool> can-pick: true;
     callback pick(string);
 
-    height: 26px;
+    height: 24px;
     // 宽度跟着文字走 —— 横排（搜索区下方）需要它；竖排时也左对齐成紧凑 chip。
     width: btn.width;
     background: transparent;
 
     btn := AppButton {
         label: item.label;
-        height: 26px;
-        text-size: 11px;
+        height: 24px;
+        text-size: 10px;
         active: root.can-pick;
         clicked => { root.pick(item.id); }
     }
@@ -611,6 +611,26 @@ component RailLabel inherits Text {
     color: Theme.dim;
     height: 14px;
     vertical-alignment: center;
+}
+
+// 状态栏的快捷键小胶囊（纯装饰：真正的键位绑定在 Rust 侧）。
+component KbdChip inherits Rectangle {
+    in property <string> label;
+
+    height: 17px;
+    width: kbt.preferred-width + 12px;
+    border-radius: 4px;
+    background: Theme.surface0;
+
+    kbt := Text {
+        text: root.label;
+        font-size: 9px;
+        color: Theme.sub;
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
 }
 
 export component AppWindow inherits Window {
@@ -1028,11 +1048,6 @@ export component AppWindow inherits Window {
                 }
 
                 // ⚠️ 状态行单独一行：它是"一条都没有"时唯一告诉用户该干什么的地方
-                Text {
-                    text: root.status-text;
-                    color: Theme.sub;
-                    font-size: 11px;
-                }
             }
         }
 
@@ -1563,7 +1578,7 @@ export component AppWindow inherits Window {
                         background: transparent;
 
                         // 水印：绝对定位、不参与布局；先声明所以在标题下层
-                        Text {
+                        if root.providers.length > 0 : Text {
                             x: 28px;
                             y: 0px;
                             text: "\{root.providers.length}";
@@ -1580,14 +1595,14 @@ export component AppWindow inherits Window {
 
                             Text {
                                 text: "一个关键词";
-                                font-size: 40px;
+                                font-size: 34px;
                                 font-weight: 300;
                                 color: Theme.text;
                             }
 
                             Text {
-                                text: "扫完 \{root.providers.length} 个站点。";
-                                font-size: 40px;
+                                text: root.providers.length > 0 ? "扫完 \{root.providers.length} 个站点。" : "扫完所有数据源。";
+                                font-size: 34px;
                                 font-weight: 700;
                                 color: Theme.mauve;
                             }
@@ -1632,14 +1647,14 @@ export component AppWindow inherits Window {
 
                             Text {
                                 text: "一个片名";
-                                font-size: 40px;
+                                font-size: 34px;
                                 font-weight: 300;
                                 color: Theme.text;
                             }
 
                             Text {
                                 text: "搜 \{root.video-sites} 家在线影视站。";
-                                font-size: 40px;
+                                font-size: 34px;
                                 font-weight: 700;
                                 color: Theme.mauve;
                             }
@@ -1684,14 +1699,14 @@ export component AppWindow inherits Window {
 
                             Text {
                                 text: "一个关键词";
-                                font-size: 40px;
+                                font-size: 34px;
                                 font-weight: 300;
                                 color: Theme.text;
                             }
 
                             Text {
                                 text: "搜网盘。";
-                                font-size: 40px;
+                                font-size: 34px;
                                 font-weight: 700;
                                 color: Theme.mauve;
                             }
@@ -2225,24 +2240,39 @@ export component AppWindow inherits Window {
 
         // ---- 状态栏 ----
         Rectangle {
-            height: 28px;
+            height: 32px;
             background: Theme.mantle;
 
             HorizontalLayout {
                 padding-left: 20px;
-                padding-right: 20px;
+                padding-right: 14px;
                 spacing: 10px;
 
                 Text {
                     text: root.mode == 1 ? "共 \{root.total} 条 · 在线影视" : (root.mode == 2 ? "共 \{root.total} 条 · 网盘" : "共 \{root.total} 条 · 第 \{root.page} 页");
-                    color: Theme.dim;
-                    font-size: 10px;
+                    color: Theme.sub;
+                    font-size: 11px;
                     vertical-alignment: center;
                 }
 
                 Rectangle {
+                    width: 1px;
+                    height: 12px;
+                    background: Theme.surface1;
+                }
+
+                Text {
+                    text: root.status-text;
+                    color: Theme.dim;
+                    font-size: 11px;
+                    vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
+
+                KbdChip { label: "↑↓ 选择"; }
+                KbdChip { label: "Space 勾选"; }
+                KbdChip { label: "Ctrl C 复制"; }
+                KbdChip { label: "Ctrl P 推送"; }
             }
         }
     }
