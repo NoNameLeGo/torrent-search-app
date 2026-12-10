@@ -2819,11 +2819,32 @@ fn set_status(ui: &AppWindow, msg: String) {
 /// `arboard` 已经是 Slint winit 后端的传递依赖（见 Cargo.toml 注释），
 /// 这里直接声明同一个包 —— 不新增下载，也不引第三方进程。
 fn copy_text(ui: &AppWindow, text: &str, ok_msg: String) {
-    let msg = match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
-        Ok(()) => ok_msg,
-        Err(e) => format!("复制失败：{e}"),
+    let (msg, ok) = match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
+        Ok(()) => (ok_msg, true),
+        Err(e) => (format!("复制失败：{e}"), false),
     };
+    if ok {
+        flash_toast(ui, &msg);
+    }
     set_status(ui, msg);
+}
+
+/// 复制成功后的轻提示（toast）：设文案 → 显示 → 1.6 秒后自动隐藏。
+///
+/// ⚠️ 隐藏必须回到**事件循环线程**上改属性（Slint 的 UI 是单线程的），
+/// 所以走 `invoke_from_event_loop`，不能在 tokio 任务里直接 set。
+fn flash_toast(ui: &AppWindow, text: &str) {
+    ui.set_toast_text(text.into());
+    ui.set_toast_shown(true);
+    let weak = ui.as_weak();
+    spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_toast_shown(false);
+            }
+        });
+    });
 }
 
 /// 复制一条的磁力。没有磁力（那 6 家要惰性解析）就说清楚下一步怎么做。

@@ -141,6 +141,8 @@ component AppButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary: false;
     in property <bool> active: true;
+    // 默认 true（既有调用点行为不变）；设 false 时由外层用 revealed 控制显隐
+    in property <bool> revealed: true;
     in property <length> text-size: 12px;
     callback clicked;
 
@@ -158,8 +160,10 @@ component AppButton inherits Rectangle {
               : (root.primary ? Theme.mauve
               : (ta.has-hover ? Theme.surface0 : #00000000));
     border-color: !root.active ? Theme.surface0 : (root.primary ? Theme.mauve : Theme.surface1);
-    // hover 只降一点不透明度（Mocha 没有官方 hover 色，不自己造中间色）
-    opacity: ta.has-hover && root.active ? 0.86 : 1.0;
+    // hover 只降一点不透明度（Mocha 没有官方 hover 色，不自己造中间色）。
+    // revealed = 行级 hover 才出现（结果行的「详情」用它，减少常驻可见元素）。
+    opacity: root.revealed ? (ta.has-hover && root.active ? 0.86 : 1.0) : 0.0;
+    animate opacity { duration: 120ms; }
 
     // TouchArea 放最前：它只收事件，不挡视觉；Text 叠在上面。
     ta := TouchArea {
@@ -354,6 +358,8 @@ component ResultCard inherits Rectangle {
                     width: 60px;
                     height: 28px;
                     text-size: 11px;
+                    // 行 hover 才出现（常驻元素越少，列表越干净）
+                    revealed: bgta.has-hover;
                     clicked => { root.open(item.idx); }
                 }
 
@@ -719,6 +725,9 @@ export component AppWindow inherits Window {
     in-out property <int> poster-mode: 0;
     // 关键词高亮开关（默认 true = 加这个开关之前的行为）
     in-out property <bool> highlight: true;
+    // 轻提示（toast）：文案 + 显隐。显示时长由 Rust 侧 flash_toast() 控制（1.6s 后自动关）。
+    in-out property <string> toast-text: "";
+    in-out property <bool> toast-shown: false;
     // 高级：单站超时（秒，默认 10 = 现状）
     in-out property <string> adv-timeout: "10";
     // 并发档位（默认 8 = 现状）
@@ -2273,6 +2282,29 @@ export component AppWindow inherits Window {
                 KbdChip { label: "Space 勾选"; }
                 KbdChip { label: "Ctrl C 复制"; }
                 KbdChip { label: "Ctrl P 推送"; }
+            }
+        }
+
+        // ---- 轻提示（toast）：绝对定位在窗口底部居中，**不参与布局** ----
+        // 显隐由 Rust 侧 flash_toast() 控制，这里只管淡入淡出。
+        Rectangle {
+            width: toott.preferred-width + 32px;
+            height: 34px;
+            x: (root.width - self.width) / 2;
+            y: root.height - 58px;
+            border-radius: 8px;
+            background: Theme.text;
+            opacity: root.toast-shown ? 1.0 : 0.0;
+            animate opacity { duration: 160ms; }
+
+            toott := Text {
+                text: root.toast-text;
+                font-size: 12px;
+                color: Theme.base;
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }
