@@ -2284,28 +2284,30 @@ export component AppWindow inherits Window {
                 KbdChip { label: "Ctrl P 推送"; }
             }
         }
+    }
 
-        // ---- 轻提示（toast）：绝对定位在窗口底部居中，**不参与布局** ----
-        // 显隐由 Rust 侧 flash_toast() 控制，这里只管淡入淡出。
-        Rectangle {
-            width: toott.preferred-width + 32px;
-            height: 34px;
-            x: (root.width - self.width) / 2;
-            y: root.height - 58px;
-            border-radius: 8px;
-            background: Theme.text;
-            opacity: root.toast-shown ? 1.0 : 0.0;
-            animate opacity { duration: 160ms; }
+    // ---- 轻提示（toast）：**窗口的直接子元素**，绝对定位在底部居中 ----
+    // ⚠️ 放进根 VerticalLayout 里会报「y 不能设，布局已经在管」—— 这就是它必须挂在
+    //    窗口上而不是布局里的原因（CI 48457263708 实测）。
+    // 显隐由 Rust 侧 flash_toast() 控制，这里只管淡入淡出。
+    Rectangle {
+        width: toott.preferred-width + 32px;
+        height: 34px;
+        x: (root.width - self.width) / 2;
+        y: root.height - 58px;
+        border-radius: 8px;
+        background: Theme.text;
+        opacity: root.toast-shown ? 1.0 : 0.0;
+        animate opacity { duration: 160ms; }
 
-            toott := Text {
-                text: root.toast-text;
-                font-size: 12px;
-                color: Theme.base;
-                width: parent.width;
-                height: parent.height;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        toott := Text {
+            text: root.toast-text;
+            font-size: 12px;
+            color: Theme.base;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
