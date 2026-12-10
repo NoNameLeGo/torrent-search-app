@@ -49,6 +49,15 @@ jobs:
           ls -l target/release/bt-search.exe
           du -h target/release/bt-search.exe
 
+      # 从这一轮起会改 Rust 侧，光"能编译"不够：每轮跑一次 M4 的全链路自检（12 条断言）。
+      # 直接跑已经编好的 release 产物，不再 cargo run 一遍，所以几乎不额外花时间。
+      - name: 行为自检（M4 全链路，12 条断言）
+        env:
+          SLINT_BACKEND: winit-software
+          RUST_BACKTRACE: "1"
+        shell: bash
+        run: ./target/release/bt-search.exe --selftest
+
       - name: 产物改名（带分支 + sha，不会和正式产物混淆）
         shell: bash
         run: |
